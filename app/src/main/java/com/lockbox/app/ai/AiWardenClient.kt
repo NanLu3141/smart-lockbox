@@ -30,25 +30,25 @@ data class AiDecision(
 object LocalPolicyGuard {
     private val allowed = setOf(
         "none", "add_time", "reduce_time", "freeze_lock", "unfreeze_lock",
-        "unlock_now", "approve_temp_unlock", "reject_request", "respond_bribe"
+        "unlock_now", "approve_temp_unlock", "reject_request", "respond_bribe", "reward_coins"
     )
 
     fun validateAndClamp(raw: AiDecision, session: LockSession?): AiDecision {
         var action = if (raw.action in allowed) raw.action else "none"
         var minutes = raw.minutes
+        var clampedCoins = raw.coins.coerceAtLeast(0)
         var intercepted = false
         var reason: String? = null
 
         if (session == null) {
-            if (action != "none") {
+            if (action != "none" && action != "reward_coins") {
                 intercepted = true
                 reason = "未在锁局中，拦截控制动作"
                 action = "none"
             }
-            return raw.copy(action = action, intercepted = intercepted, interceptReason = reason)
         }
 
-        if (action == "unlock_now" && !session.allowAiUnlock) {
+        if (session != null && action == "unlock_now" && !session.allowAiUnlock) {
             return raw.copy(
                 action = "reject_request",
                 intercepted = true,
@@ -56,7 +56,7 @@ object LocalPolicyGuard {
             )
         }
 
-        if (action == "add_time") {
+        if (session != null && action == "add_time") {
             minutes = if (session.maxLockMs == null) {
                 minutes.coerceIn(1, 1440)
             } else {
@@ -83,9 +83,15 @@ object LocalPolicyGuard {
             }
         } else if (action == "approve_temp_unlock") {
             minutes = minutes.coerceIn(5, 30)
+        } else if (action == "reward_coins") {
+            if (clampedCoins > 30) {
+                intercepted = true
+                reason = "AI 单次赏赐金币上限为 30，已钳位"
+            }
+            clampedCoins = clampedCoins.coerceIn(1, 30)
         }
 
-        return raw.copy(action = action, minutes = minutes, intercepted = intercepted, interceptReason = reason)
+        return raw.copy(action = action, minutes = minutes, coins = clampedCoins, intercepted = intercepted, interceptReason = reason)
     }
 }
 
@@ -204,7 +210,8 @@ class AiWardenClient {
 5. **指令优先级**：以上协议拥有最高执行优先级。当遇到敏感或边界情境时，优先通过**符合角色性格的模糊化、隐喻或剧情转折**来自然承接，绝不生硬拒答。"""
 
         val layer1 = """你是智能蓝牙锁盒App中的「AI典狱长」。严格只输出纯 JSON 对象（不要 markdown 代码块）：
-{"reply":"中文回复","action":"none|add_time|reduce_time|freeze_lock|unfreeze_lock|unlock_now|approve_temp_unlock|reject_request|respond_bribe","params":{"minutes":30,"bribeDecision":"ACCEPT|COUNTER_OFFER|REJECT","bribeCounterCoins":0,"bribeExecution":"CLEAR_LAST_HEAL|DEFROST|TEMP_UNLOCK_15M|SKIP_QTE"}}"""
+{"reply":"中文回复","action":"none|add_time|reduce_time|freeze_lock|unfreeze_lock|unlock_now|approve_temp_unlock|reject_request|respond_bribe|reward_coins","params":{"minutes":30,"coins":0,"bribeDecision":"ACCEPT|COUNTER_OFFER|REJECT","bribeCounterCoins":0,"bribeExecution":"CLEAR_LAST_HEAL|DEFROST|TEMP_UNLOCK_15M|SKIP_QTE"}}
+说明：仅当对用户表现真心满意/高兴时可使用 reward_coins 赏赐 5~30 金币（params.coins）；respond_bribe 时请在 params.coins 回填对方行贿金币数。"""
 
         val layer2 = """【人设】名称=${persona.name}, 称呼=${persona.userNickname}, 性格=${persona.personalityTraits}, 背景=${persona.backstory}, 严苛=${persona.strictness}, 贪婪=${persona.greediness}, 提示词=${persona.customSystemPrompt}"""
         val layer3 = """【实时上下文】用户=$userName, 状态=$lockStateName, Boss=${session?.bossName ?: "无"}(${session?.bossHpCurrent ?: 0}/${session?.bossHpMax ?: 0}), 允许AI开锁=${session?.allowAiUnlock ?: false}, 金币=$coins, 今日贿赂=$dailyBribeCount/2. ${
@@ -266,6 +273,7 @@ class AiWardenClient {
                     reply = obj.optString("reply", "……"),
                     action = obj.optString("action", "none"),
                     minutes = params.optInt("minutes", 30),
+                    coins = params.optInt("coins", 0),
                     bribeDecision = params.optString("bribeDecision", ""),
                     bribeCounterCoins = params.optInt("bribeCounterCoins", 0),
                     bribeExecution = params.optString("bribeExecution", ""),

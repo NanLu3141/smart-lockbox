@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -126,6 +127,7 @@ private fun ProfileMenuRow(title: String, sub: String, onClick: () -> Unit) {
 fun AiChatScreen(store: AppStateStore, onOpenSettings: () -> Unit, onBack: () -> Unit) {
     var input by remember { mutableStateOf("") }
     var showTable by remember { mutableStateOf(true) }
+    var showBribeDialog by remember { mutableStateOf(false) }
     val p = store.activePersona()
     val rec = store.aiRecordTable
     val memCount = store.aiLogs.count {
@@ -269,11 +271,64 @@ fun AiChatScreen(store: AppStateStore, onOpenSettings: () -> Unit, onBack: () ->
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(value = input, onValueChange = { input = it }, placeholder = { Text("输入监管申请...") }, modifier = Modifier.weight(1f), singleLine = true)
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
+            OutlinedButton(onClick = { showBribeDialog = true }) { Text("行贿", fontSize = 12.sp) }
+            Spacer(Modifier.width(6.dp))
             Button(onClick = {
                 if (input.isNotBlank()) { store.sendToAi(input); input = "" }
             }) { Text("发送") }
         }
+    }
+
+    if (showBribeDialog) {
+        var bribeAmtStr by remember { mutableStateOf("100") }
+        var bribeGoal by remember { mutableStateOf("临时放风 15 分钟") }
+        var bribePlea by remember { mutableStateOf("通融一下吧") }
+        AlertDialog(
+            onDismissRequest = { showBribeDialog = false },
+            containerColor = Color(0xFF161F33),
+            title = { Text("向 ${p.name} 行贿（当前 ${store.coins} 金币）", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = bribeAmtStr,
+                        onValueChange = { bribeAmtStr = it.filter { c -> c.isDigit() } },
+                        label = { Text("上交金币数量") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("临时放风 15 分钟", "强制解冻", "减时").forEach { g ->
+                            OutlinedButton(onClick = { bribeGoal = g }, modifier = Modifier.weight(1f)) {
+                                Text(g.take(4), fontSize = 10.sp)
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = bribePlea,
+                        onValueChange = { bribePlea = it },
+                        label = { Text("附言 / 诉求（$bribeGoal）") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val amt = bribeAmtStr.toIntOrNull() ?: 0
+                    if (amt <= 0) {
+                        store.showToast("请输入有效的行贿金币数量")
+                    } else if (amt > store.coins) {
+                        store.showToast("金币不足（当前 ${store.coins} 币）")
+                    } else {
+                        store.sendToAi(message = bribePlea, bribeCoins = amt, bribeGoal = bribeGoal, bribePlea = bribePlea)
+                        showBribeDialog = false
+                    }
+                }) { Text("确认上交") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBribeDialog = false }) { Text("取消") }
+            },
+        )
     }
 }
 

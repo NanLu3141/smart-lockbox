@@ -91,6 +91,10 @@ class AppStateStore(
     var dailyFocusCount by mutableIntStateOf(0)
     var dailyTaskCount by mutableIntStateOf(0)
     var dailyBribeCount by mutableIntStateOf(0)
+    var dailyAiRewardCount by mutableIntStateOf(0)
+    var dailyAiRewardCoins by mutableIntStateOf(0)
+    var lastAiRewardDate by mutableStateOf("")
+    var aiRewardCooldownUntilMs by mutableStateOf(0L)
     var loanActive by mutableStateOf(false)
     var adrenalineUntilMs by mutableStateOf(0L)
     var adrenalineExtraEarned by mutableIntStateOf(0)
@@ -697,6 +701,18 @@ class AppStateStore(
     }
 
     fun sendToAi(message: String, bribeCoins: Int? = null, bribeGoal: String? = null, bribePlea: String? = null) {
+        val detectedBribe = if (bribeCoins == null) {
+            val intentRegex = Regex("(贿赂|行贿|上交|给你|孝敬|打赏|红包|进贡)")
+            val amountRegex = Regex("(\\d{1,5})\\s*(?:个)?(?:金币|币)")
+            if (intentRegex.containsMatchIn(message)) {
+                amountRegex.find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 }
+            } else null
+        } else null
+        val effectiveBribe = bribeCoins ?: detectedBribe
+        if (effectiveBribe != null && effectiveBribe > coins) {
+            showToast("金币不足（当前 $coins 币），无法行贿 $effectiveBribe 币")
+            return
+        }
         val userText = if (bribeCoins != null) "[上交 $bribeCoins 金币] 诉求：$bribeGoal | $bribePlea" else message
         val historySnapshot = aiLogs.toList()
         val unlockKeywords = listOf("开锁", "解锁", "放风", "放我", "打开", "放出去", "解开", "提前结束")
@@ -717,9 +733,9 @@ class AppStateStore(
                 coins = coins,
                 dailyBribeCount = dailyBribeCount,
                 userMessage = message,
-                bribeCoins = bribeCoins,
-                bribeGoal = bribeGoal,
-                bribePlea = bribePlea,
+                bribeCoins = effectiveBribe,
+                bribeGoal = bribeGoal ?: if (detectedBribe != null) "对话行贿" else null,
+                bribePlea = bribePlea ?: if (detectedBribe != null) message else null,
                 history = historySnapshot,
                 recordTable = aiRecordTable,
                 longTermMemories = aiLongTermMemories.toList(),
@@ -730,7 +746,7 @@ class AppStateStore(
             if (dec.intercepted && !dec.interceptReason.isNullOrBlank()) {
                 appendAiLog(AiChatLog(isUser = false, text = "系统风控：${dec.interceptReason}", sourceTag = "EVENT", timeText = nowTime()))
             }
-            applyAiDecision(dec, bribeCoins ?: 0)
+            applyAiDecision(dec, effectiveBribe ?: 0)
         }
     }
 
@@ -789,8 +805,41 @@ class AppStateStore(
     }
 
     private fun applyAiDecision(dec: AiDecision, bribeCoins: Int) {
-        val s = session ?: return
         val wardenName = activePersona().name
+        if (dec.action == "reward_coins") {
+            val today = todayDateKey()
+            if (lastAiRewardDate != today) {
+                lastAiRewardDate = today
+                dailyAiRewardCount = 0
+                dailyAiRewardCoins = 0
+            }
+            val now = System.currentTimeMillis()
+            if (now < aiRewardCooldownUntilMs) {
+                val minsLeft = ((aiRewardCooldownUntilMs - now) / 60_000L).coerceAtLeast(1L)
+                appendAiLog(AiChatLog(isUser = false, text = "系统防刷：AI 赏赐冷却中（剩余 $minsLeft 分钟）", sourceTag = "EVENT", timeText = nowTime()))
+                return
+            }
+            if (dailyAiRewardCount >= 3) {
+                appendAiLog(AiChatLog(isUser = false, text = "系统防刷：今日 AI 赏赐次数已达上限 (3/3)", sourceTag = "EVENT", timeText = nowTime()))
+                return
+            }
+            val remainingCap = (60 - dailyAiRewardCoins).coerceAtLeast(0)
+            if (remainingCap <= 0) {
+                appendAiLog(AiChatLog(isUser = false, text = "系统防刷：今日 AI 赏赐金币已达上限 (60/60)", sourceTag = "EVENT", timeText = nowTime()))
+                return
+            }
+            val granted = dec.coins.coerceIn(1, 30).coerceAtMost(remainingCap)
+            coins += granted
+            dailyAiRewardCount++
+            dailyAiRewardCoins += granted
+            aiRewardCooldownUntilMs = now + 30 * 60_000L
+            persistCoreState()
+            appendAiLog(AiChatLog(isUser = false, text = "$wardenName 心情不错，赏赐了 +$granted 金币（今日 ${dailyAiRewardCoins}/60）", sourceTag = "EVENT", timeText = nowTime()))
+            addAudit("AI 赏赐 +$granted 金币")
+            showToast("$wardenName 赏赐了 +$granted 金币")
+            return
+        }
+        val s = session ?: return
         when (dec.action) {
             "add_time" -> {
                 val hp = ((dec.minutes / 60.0) * 200).toInt().coerceAtLeast(1)
@@ -846,15 +895,25 @@ class AppStateStore(
                 appendAiLog(AiChatLog(isUser = false, text = "$wardenName 驳回了你的申请", sourceTag = "EVENT", timeText = nowTime()))
             }
             "respond_bribe" -> {
+                val offer = (if (bribeCoins > 0) bribeCoins else dec.coins).coerceAtLeast(0)
                 if (dec.bribeDecision == "ACCEPT") {
-                    coins = (coins - bribeCoins).coerceAtLeast(0)
-                    dailyBribeCount++
-                    appendAiLog(AiChatLog(isUser = false, text = "$wardenName 接受了贿赂（-$bribeCoins 金币）", sourceTag = "EVENT", timeText = nowTime()))
-                    if (dec.bribeExecution == "TEMP_UNLOCK_15M") executeUnlock("TEMP_BREAK")
+                    if (offer <= 0 || coins < offer) {
+                        appendAiLog(AiChatLog(isUser = false, text = "金币不足，贿赂未生效", sourceTag = "EVENT", timeText = nowTime()))
+                    } else {
+                        coins -= offer
+                        dailyBribeCount++
+                        persistCoreState()
+                        appendAiLog(AiChatLog(isUser = false, text = "$wardenName 接受了贿赂（-$offer 金币）", sourceTag = "EVENT", timeText = nowTime()))
+                        when (dec.bribeExecution) {
+                            "TEMP_UNLOCK_15M" -> executeUnlock("TEMP_BREAK")
+                            "DEFROST" -> clearFreeze()
+                        }
+                    }
                 } else if (dec.bribeDecision == "REJECT") {
-                    val lost = bribeCoins - (bribeCoins / 2)
+                    val lost = if (offer > 0) ((offer + 1) / 2).coerceAtMost(coins) else 0
                     coins = (coins - lost).coerceAtLeast(0)
                     dailyBribeCount++
+                    persistCoreState()
                     appendAiLog(AiChatLog(isUser = false, text = "$wardenName 拒绝了贿赂并没收了 $lost 金币", sourceTag = "EVENT", timeText = nowTime()))
                 } else if (dec.bribeDecision == "COUNTER_OFFER") {
                     appendAiLog(AiChatLog(isUser = false, text = "$wardenName 要求提高贿赂至 ${dec.bribeCounterCoins} 金币", sourceTag = "EVENT", timeText = nowTime()))
@@ -943,6 +1002,10 @@ class AppStateStore(
                 put("keepAliveEnabled", keepAliveEnabled)
                 put("focusMinutesSetting", focusMinutesSetting)
                 put("strictAntiSwitch", strictAntiSwitch)
+                put("dailyAiRewardCount", dailyAiRewardCount)
+                put("dailyAiRewardCoins", dailyAiRewardCoins)
+                put("lastAiRewardDate", lastAiRewardDate)
+                put("aiRewardCooldownUntilMs", aiRewardCooldownUntilMs)
                 put("activePersonaId", activePersonaId)
                 val personaArr = JSONArray()
                 personas.forEach { per ->
@@ -1077,6 +1140,10 @@ class AppStateStore(
             keepAliveEnabled = root.optBoolean("keepAliveEnabled", false)
             focusMinutesSetting = root.optInt("focusMinutesSetting", 25)
             strictAntiSwitch = root.optBoolean("strictAntiSwitch", true)
+            dailyAiRewardCount = root.optInt("dailyAiRewardCount", 0)
+            dailyAiRewardCoins = root.optInt("dailyAiRewardCoins", 0)
+            lastAiRewardDate = root.optString("lastAiRewardDate", "")
+            aiRewardCooldownUntilMs = root.optLong("aiRewardCooldownUntilMs", 0L)
             activePersonaId = root.optString("activePersonaId", activePersonaId)
             root.optJSONArray("personas")?.let { arr ->
                 if (arr.length() > 0) {
