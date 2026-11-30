@@ -155,16 +155,16 @@ fun AiChatScreen(store: AppStateStore, onOpenSettings: () -> Unit, onBack: () ->
 
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0E1621)).padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                 TextButton(onClick = onBack) { Text("‹ 返回") }
-                Column(modifier = Modifier.clickable { store.checkAiOnlineStatus() }) {
-                    Text(p.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    Text(statusLabel, fontSize = 10.sp, color = statusColor)
+                Column(modifier = Modifier.weight(1f).clickable { store.checkAiOnlineStatus() }) {
+                    Text(p.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                    Text(statusLabel, fontSize = 10.sp, color = statusColor, maxLines = 1)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { store.clearAiChatLogs() }) {
-                    Text("清空", fontSize = 11.sp, color = Color(0xFFFCA5A5))
+                    Text("清空", fontSize = 11.sp, color = Color(0xFF94A3B8))
                 }
                 OutlinedButton(onClick = onOpenSettings) { Text("API设置", fontSize = 11.sp) }
             }
@@ -177,12 +177,31 @@ fun AiChatScreen(store: AppStateStore, onOpenSettings: () -> Unit, onBack: () ->
         ) {
             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().clickable { showTable = !showTable },
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("本局监管档案表（AI 实时可见）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
-                    Text(if (showTable) "收起 ▲" else "展开 ▼", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                    Text(
+                        "本局监管档案表（AI 实时可见）",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF38BDF8),
+                        modifier = Modifier.weight(1f).clickable { showTable = !showTable },
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "清空对话",
+                            fontSize = 11.sp,
+                            color = Color(0xFF94A3B8),
+                            modifier = Modifier.clickable { store.clearAiChatLogs() },
+                        )
+                        Text(
+                            if (showTable) "收起 ▲" else "展开 ▼",
+                            fontSize = 11.sp,
+                            color = Color(0xFF94A3B8),
+                            modifier = Modifier.clickable { showTable = !showTable },
+                        )
+                    }
                 }
                 if (showTable) {
                     Spacer(Modifier.height(6.dp))
