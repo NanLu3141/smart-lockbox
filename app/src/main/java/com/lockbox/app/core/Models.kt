@@ -107,6 +107,13 @@ data class QteItem(
     val answer: String,
 )
 
+data class DiaryEntry(
+    val id: String,
+    val dateText: String,
+    val text: String,
+    val sealed: Boolean = true,
+)
+
 data class AiChatLog(
     val isUser: Boolean,
     val text: String,

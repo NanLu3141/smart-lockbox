@@ -20,6 +20,7 @@ import com.lockbox.app.core.AiChatLog
 import com.lockbox.app.core.AiPersona
 import com.lockbox.app.core.BossThemePalette
 import com.lockbox.app.core.ClockAnchor
+import com.lockbox.app.core.DiaryEntry
 import com.lockbox.app.core.GameCatalog
 import com.lockbox.app.core.LockLifecycleState
 import com.lockbox.app.core.LockMode
@@ -81,6 +82,7 @@ class AppStateStore(
     var coins by mutableIntStateOf(280)
     var freeShards by mutableIntStateOf(120)
     var honorPoints by mutableIntStateOf(50)
+    var san by mutableIntStateOf(100)
     var comboMultiplier by mutableStateOf(1.0)
     var dailyFocusCount by mutableIntStateOf(0)
     var dailyTaskCount by mutableIntStateOf(0)
@@ -95,6 +97,7 @@ class AppStateStore(
     val ownedHonorIds = mutableStateListOf<String>()
     val inventory = mutableStateMapOf<String, Int>()
     val schedules = mutableStateMapOf<String, MutableList<ScheduleItem>>()
+    val diaryEntries = mutableStateListOf<DiaryEntry>()
     val auditLogs = mutableStateListOf<String>()
 
     var apiBaseUrl by mutableStateOf("")
@@ -454,7 +457,10 @@ class AppStateStore(
                 lockState = LockLifecycleState.SETTLED
                 session = null
                 loanActive = false
-                addAudit("开锁清算完成，+$honorBonus 荣誉点")
+                for (i in diaryEntries.indices) {
+                    diaryEntries[i] = diaryEntries[i].copy(sealed = false)
+                }
+                addAudit("开锁清算完成，+$honorBonus 荣誉点，时间胶囊日记已解封")
                 showToast("开锁成功！+$honorBonus 荣誉点")
             }
         }
@@ -578,6 +584,34 @@ class AppStateStore(
                 }
             }
         }
+    }
+
+    fun applyBossRegen(amount: Int, reason: String) {
+        val s = session ?: return
+        val cap = (s.bossHpMax * 0.25).toInt()
+        val allowed = amount.coerceAtMost((cap - s.totalBossRegenHp).coerceAtLeast(0))
+        session = s.copy(
+            bossHpCurrent = (s.bossHpCurrent + allowed).coerceAtMost(s.bossHpMax),
+            totalBossRegenHp = s.totalBossRegenHp + allowed,
+        )
+        addAudit("$reason：Boss 回血 +$allowed HP")
+    }
+
+    fun addDiaryEntry(text: String) {
+        if (text.isBlank()) return
+        val isLocked = lockState == LockLifecycleState.LOCKED || lockState == LockLifecycleState.TEMP_UNLOCKED
+        diaryEntries.add(
+            0,
+            DiaryEntry(
+                id = "dia_${System.currentTimeMillis()}",
+                dateText = "${todayDateKey()} ${nowTime()}",
+                text = text.trim(),
+                sealed = isLocked,
+            )
+        )
+        san = (san + 5).coerceAtMost(100)
+        awardCoins(15, "加密日记奖励")
+        showToast(if (isLocked) "日记已加密封存，开盒后解封 (+15币 / +5 SAN)" else "日记已记录 (+15币)")
     }
 
     fun addSchedule(dateKey: String, title: String, mins: Int) {

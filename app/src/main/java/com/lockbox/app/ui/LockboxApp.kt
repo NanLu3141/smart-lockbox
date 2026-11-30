@@ -63,7 +63,7 @@ enum class MainTab(val label: String, val icon: ImageVector) {
 
 enum class SubPage {
     SETUP, LOCK_DETAIL, BOSS_DETAIL,
-    FOCUS_TIMER, FATE_DRAW, DAILY_CHECK, ROULETTE, QTE_CHECK,
+    FOCUS_TIMER, FATE_DRAW, DAILY_CHECK, ROULETTE, BOMB_DEFUSE, TIME_CAPSULE, QTE_CHECK,
     AI_CHAT, AI_SETTINGS, BLE_SCAN, GENERAL_SETTINGS
 }
 
@@ -168,6 +168,8 @@ fun LockboxApp(store: AppStateStore, ble: RealBleLockController) {
                         SubPage.FATE_DRAW -> FateDrawScreen(store, onBack = { subPage = null })
                         SubPage.DAILY_CHECK -> DailyCheckScreen(store, onBack = { subPage = null })
                         SubPage.ROULETTE -> RouletteScreen(store, onBack = { subPage = null })
+                        SubPage.BOMB_DEFUSE -> BombDefuseScreen(store, onBack = { subPage = null })
+                        SubPage.TIME_CAPSULE -> TimeCapsuleScreen(store, onBack = { subPage = null })
                         SubPage.QTE_CHECK -> QteCheckScreen(store, onBack = { subPage = null })
                         SubPage.AI_CHAT -> AiChatScreen(store, onOpenSettings = { subPage = SubPage.AI_SETTINGS }, onBack = { subPage = null })
                         SubPage.AI_SETTINGS -> AiSettingsScreen(store, onBack = { subPage = null })

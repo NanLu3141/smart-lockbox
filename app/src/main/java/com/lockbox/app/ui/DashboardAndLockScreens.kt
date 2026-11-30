@@ -61,11 +61,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lockbox.app.R
 import com.lockbox.app.ble.RealBleLockController
 import com.lockbox.app.core.BossTemplate
 import com.lockbox.app.core.BossThemePalette
@@ -81,6 +83,19 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+fun bossDrawableRes(bossId: String): Int = when (bossId) {
+    "boss_01" -> R.drawable.boss_01
+    "boss_02" -> R.drawable.boss_02
+    "boss_03" -> R.drawable.boss_03
+    "boss_04" -> R.drawable.boss_04
+    "boss_05" -> R.drawable.boss_05
+    "boss_06" -> R.drawable.boss_06
+    "boss_07" -> R.drawable.boss_07
+    "boss_08" -> R.drawable.boss_08
+    "boss_09" -> R.drawable.boss_09
+    else -> R.drawable.boss_01
+}
 
 @Composable
 fun UserAvatarCircle(avatarPath: String?, sizeDp: Int = 40) {
@@ -250,14 +265,28 @@ fun DashboardScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(160.dp)
+                    .height(186.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(Brush.linearGradient(listOf(theme.bgTint, Color(0xFF0B101D))))
+                    .background(Color(0xFF0B101D))
                     .border(1.dp, theme.accent.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
-                    .clickable { onOpenBossDetail() }
-                    .padding(16.dp),
+                    .clickable { onOpenBossDetail() },
             ) {
-                Column(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
+                Image(
+                    painter = painterResource(id = bossDrawableRes(s.bossId)),
+                    contentDescription = s.bossName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0x140B101D), Color(0x850B101D), Color(0xF20B101D))
+                            )
+                        )
+                )
+                Column(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(16.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
                             if (s.mode == LockMode.ENDLESS) "无尽 · 第 ${s.floor ?: 1} 层" else s.mode.label,
@@ -610,12 +639,32 @@ fun BossDetailScreen(store: AppStateStore, previewBossId: String, onBack: () -> 
     val boss = GameCatalog.bosses.find { it.id == (s?.bossId ?: previewBossId) } ?: GameCatalog.bosses.first()
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
         SubpageTopBar("Boss 详细信息", onBack)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(190.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF0B101D)),
+        ) {
+            Image(
+                painter = painterResource(id = bossDrawableRes(boss.id)),
+                contentDescription = boss.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE60B101D)))),
+            )
+            Column(modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)) {
+                Text(boss.name, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                Text("当前血量: ${s?.bossHpCurrent ?: boss.refHp} / ${s?.bossHpMax ?: boss.refHp}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
         Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text(boss.name, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                Spacer(Modifier.height(6.dp))
-                Text("当前血量: ${s?.bossHpCurrent ?: boss.refHp} / ${s?.bossHpMax ?: boss.refHp}", color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(8.dp))
                 Text("弱点：${boss.weakness}", fontSize = 12.sp, color = Color(0xFF94A3B8))
                 Text("机制：${boss.mechanic}", fontSize = 12.sp, color = Color(0xFF94A3B8))
                 Text("阶段技能：${boss.phaseSkill}", fontSize = 12.sp, color = Color(0xFF94A3B8))
