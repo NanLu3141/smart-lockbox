@@ -603,10 +603,11 @@ fun GeneralSettingsScreen(store: AppStateStore, onBack: () -> Unit) {
             })
             Text(tr("开启切出后台判败惩罚", "開啟切出背景判敗懲罰", "Enable anti-switch failure penalty"), fontSize = 12.sp)
         }
+        val focusSavedMsg = tr("专注设置已保存", "專注設定已儲存", "Focus settings saved")
         Button(onClick = {
             store.focusMinutesSetting = (minsStr.toIntOrNull() ?: 25).coerceIn(1, 180)
             store.persistCoreState()
-            store.showToast(tr("专注设置已保存", "專注設定已儲存", "Focus settings saved"))
+            store.showToast(focusSavedMsg)
         }) { Text(tr("保存专注设置", "儲存專注設定", "Save Focus Settings")) }
 
         Spacer(Modifier.height(14.dp))
