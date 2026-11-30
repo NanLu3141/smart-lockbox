@@ -850,7 +850,7 @@ class AppStateStore(
         persistCoreState()
     }
 
-    fun setKeepAliveEnabled(enabled: Boolean) {
+    fun updateKeepAlive(enabled: Boolean) {
         keepAliveEnabled = enabled
         try {
             if (enabled) LockboxKeepAliveService.start(context)

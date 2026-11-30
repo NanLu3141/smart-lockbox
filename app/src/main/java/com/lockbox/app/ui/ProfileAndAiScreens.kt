@@ -533,7 +533,7 @@ fun GeneralSettingsScreen(store: AppStateStore, onBack: () -> Unit) {
         Spacer(Modifier.height(16.dp))
         Text("后台保活服务（默认关闭）", fontWeight = FontWeight.Bold)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = store.keepAliveEnabled, onCheckedChange = { store.setKeepAliveEnabled(it) })
+            Checkbox(checked = store.keepAliveEnabled, onCheckedChange = { store.updateKeepAlive(it) })
             Text("开启常驻通知栏保活（远程控制或后台稳定计时时可手动开启）", fontSize = 12.sp)
         }
 
