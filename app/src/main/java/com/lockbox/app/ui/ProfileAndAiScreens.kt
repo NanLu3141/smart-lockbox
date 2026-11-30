@@ -1,0 +1,306 @@
+package com.lockbox.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lockbox.app.ble.BleConnectionState
+import com.lockbox.app.ble.RealBleLockController
+import com.lockbox.app.core.LockLifecycleState
+import com.lockbox.app.core.QteItem
+import com.lockbox.app.data.AppStateStore
+import kotlinx.coroutines.launch
+
+@Composable
+fun ProfileTabScreen(store: AppStateStore, ble: RealBleLockController, onOpenSub: (SubPage) -> Unit) {
+    val mac by ble.connectedMac.collectAsState()
+    var editingName by remember { mutableStateOf(false) }
+    var nameInput by remember { mutableStateOf(store.userName) }
+
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 96.dp)) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color.Transparent,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.linearGradient(listOf(Color(0xFF1E293B), Color(0xFF312E81))), RoundedCornerShape(20.dp)),
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("LOCKBOX ID", fontSize = 11.sp, color = Color(0xFF8B9BB8), fontWeight = FontWeight.Bold)
+                    TextButton(onClick = { editingName = !editingName }) { Text(if (editingName) "取消" else "编辑名称") }
+                }
+                if (editingName) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(value = nameInput, onValueChange = { nameInput = it }, modifier = Modifier.weight(1f), singleLine = true)
+                        Spacer(Modifier.width(8.dp))
+                        Button(onClick = { store.userName = nameInput.trim().ifEmpty { "自律行者" }; editingName = false }) { Text("保存") }
+                    }
+                } else {
+                    Text("${store.userName} ${if (store.equippedTitle.isNotEmpty()) "[${store.equippedTitle}]" else ""}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                }
+                Text("绑定 MAC: ${mac ?: "未绑定"}", fontSize = 12.sp, color = Color(0xFF8B9BB8))
+                Text("荣誉点: ${store.honorPoints} | AI: ${store.activePersona().name}", fontSize = 12.sp, color = Color(0xFF2DD4BF))
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        ProfileMenuRow("AI 监管聊天室", "所有申请须经在线 AI 审核同意，离线无效") { onOpenSub(SubPage.AI_CHAT) }
+        ProfileMenuRow("AI 性格、背景故事与 API 设置", "锁局中人设锁定，仅可修改 API 与模型") { onOpenSub(SubPage.AI_SETTINGS) }
+        ProfileMenuRow("蓝牙设备扫描与解锁码", "扫描 KS-CB 设备、查看电量与真实开锁测试") { onOpenSub(SubPage.BLE_SCAN) }
+        ProfileMenuRow("专注时长与自定义 QTE 设置", "自定义防切出时长与 QTE 题库") { onOpenSub(SubPage.GENERAL_SETTINGS) }
+    }
+}
+
+@Composable
+private fun ProfileMenuRow(title: String, sub: String, onClick: () -> Unit) {
+    Surface(shape = RoundedCornerShape(16.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable { onClick() }) {
+        Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(sub, fontSize = 11.sp, color = Color(0xFF8B9BB8))
+            }
+            Text("›", fontSize = 20.sp, color = Color(0xFF8B9BB8))
+        }
+    }
+}
+
+@Composable
+fun AiChatScreen(store: AppStateStore, onOpenSettings: () -> Unit, onBack: () -> Unit) {
+    var input by remember { mutableStateOf("") }
+    val p = store.activePersona()
+    val online = store.apiBaseUrl.isNotBlank() && store.apiKey.isNotBlank() && store.apiModel.isNotBlank()
+
+    Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0E1621)).padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onBack) { Text("‹ 返回") }
+                Column {
+                    Text(p.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text(if (online) "online · AI 监管中" else "offline · 离线申请无效", fontSize = 10.sp, color = if (online) Color(0xFF2DD4BF) else Color(0xFFF87171))
+                }
+            }
+            OutlinedButton(onClick = onOpenSettings) { Text("API设置", fontSize = 11.sp) }
+        }
+
+        LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp)) {
+            items(store.aiLogs) { msg ->
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    contentAlignment = if (msg.isUser) Alignment.CenterEnd else Alignment.CenterStart,
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (msg.isUser) Color(0xFF2B5278) else Color(0xFF182533),
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(msg.text, fontSize = 13.sp, color = Color.White)
+                            Text("${msg.sourceTag} · ${msg.timeText}", fontSize = 10.sp, color = Color.White.copy(alpha = 0.55f))
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+            listOf("申请加时30分钟", "申请减时30分钟", "申请冻结", "申请开锁").forEach { quick ->
+                OutlinedButton(onClick = { store.sendToAi(quick) }, modifier = Modifier.weight(1f)) {
+                    Text(quick.removePrefix("申请"), fontSize = 10.sp)
+                }
+            }
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(value = input, onValueChange = { input = it }, placeholder = { Text("输入监管申请...") }, modifier = Modifier.weight(1f), singleLine = true)
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = {
+                if (input.isNotBlank()) { store.sendToAi(input); input = "" }
+            }) { Text("发送") }
+        }
+    }
+}
+
+@Composable
+fun AiSettingsScreen(store: AppStateStore, onBack: () -> Unit) {
+    val p = store.activePersona()
+    val locked = store.lockState != LockLifecycleState.IDLE && store.lockState != LockLifecycleState.SETTLED
+
+    var name by remember(p) { mutableStateOf(p.name) }
+    var nick by remember(p) { mutableStateOf(p.userNickname) }
+    var traits by remember(p) { mutableStateOf(p.personalityTraits) }
+    var backstory by remember(p) { mutableStateOf(p.backstory) }
+    var prompt by remember(p) { mutableStateOf(p.customSystemPrompt) }
+    var strictness by remember(p) { mutableFloatStateOf(p.strictness.toFloat()) }
+
+    var url by remember { mutableStateOf(store.apiBaseUrl) }
+    var model by remember { mutableStateOf(store.apiModel) }
+    var key by remember { mutableStateOf(store.apiKey) }
+
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 96.dp)) {
+        SubpageTopBar("AI 监管与模型设置", onBack)
+        Text(if (locked) "锁局中：人设已锁定不可修改" else "上锁前可自由定制人设", fontSize = 12.sp, color = Color(0xFFFBBF24))
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(value = name, onValueChange = { name = it }, enabled = !locked, label = { Text("AI 名称") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = nick, onValueChange = { nick = it }, enabled = !locked, label = { Text("对你的称呼") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = traits, onValueChange = { traits = it }, enabled = !locked, label = { Text("性格特征") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = backstory, onValueChange = { backstory = it }, enabled = !locked, label = { Text("背景故事") }, modifier = Modifier.fillMaxWidth())
+        Text("严苛度: ${strictness.toInt()}", fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+        Slider(value = strictness, onValueChange = { strictness = it }, valueRange = 0f..100f, enabled = !locked)
+        OutlinedTextField(value = prompt, onValueChange = { prompt = it }, enabled = !locked, label = { Text("自定义 System Prompt") }, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = !locked, onClick = {
+                store.updatePersona(p.copy(name = name, userNickname = nick, personalityTraits = traits, backstory = backstory, strictness = strictness.toInt(), customSystemPrompt = prompt))
+            }) { Text("保存人设") }
+            OutlinedButton(enabled = !locked, onClick = { store.cloneCurrentPersona() }) { Text("克隆人设") }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        Text("API 与模型配置（锁局中也可修改 · 分行填写）", fontWeight = FontWeight.Bold)
+        OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("接口地址 (Base URL)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("模型名称 (Model)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(value = key, onValueChange = { key = it }, label = { Text("密钥 (API Key)") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = { store.saveApiConfig(url, model, key) }, modifier = Modifier.fillMaxWidth()) { Text("保存 API 与模型") }
+    }
+}
+
+@Composable
+fun BleScanScreen(store: AppStateStore, ble: RealBleLockController, onBack: () -> Unit) {
+    val bleState by ble.connectionState.collectAsState()
+    val devices by ble.scannedDevices.collectAsState()
+    val mac by ble.connectedMac.collectAsState()
+    val battery by ble.batteryLevel.collectAsState()
+    val log by ble.lastLog.collectAsState()
+    val scope = rememberCoroutineScope()
+    var unlockCodeInput by remember { mutableStateOf("") }
+
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 96.dp)) {
+        SubpageTopBar("蓝牙设备扫描 (KS-CB)", onBack)
+        Surface(shape = RoundedCornerShape(16.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text("状态：${bleState.name} | MAC: ${mac ?: "未连接"}", fontWeight = FontWeight.Bold)
+                Text("实时电量 (0x2A19)：${battery?.let { "${it}%" } ?: "--%"}", fontSize = 12.sp, color = Color(0xFF2DD4BF))
+                Text(log, fontSize = 11.sp, color = Color(0xFF8B9BB8), modifier = Modifier.padding(top = 4.dp))
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { ble.startScan() }, enabled = bleState != BleConnectionState.SCANNING, modifier = Modifier.weight(1f)) {
+                        Text(if (bleState == BleConnectionState.SCANNING) "扫描中..." else "扫描 KS-CB")
+                    }
+                    OutlinedButton(onClick = { scope.launch { ble.readBattery() } }) { Text("读电量") }
+                    OutlinedButton(onClick = { ble.disconnect() }) { Text("断开") }
+                }
+                if (store.lockState == LockLifecycleState.IDLE && bleState == BleConnectionState.READY) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { scope.launch { ble.sendUnlock() } }, modifier = Modifier.weight(1f)) { Text("测试开锁 (01 06)") }
+                        OutlinedButton(onClick = { scope.launch { ble.sendLock() } }, modifier = Modifier.weight(1f)) { Text("测试复位 (01 00)") }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        devices.forEach { dev ->
+            Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text(dev.name, fontWeight = FontWeight.Bold)
+                        Text("${dev.macAddress} · ${dev.rssi} dBm", fontSize = 11.sp, color = Color(0xFF8B9BB8))
+                    }
+                    Button(onClick = { ble.connect(dev.device) }) { Text("直连") }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(value = unlockCodeInput, onValueChange = { unlockCodeInput = it }, label = { Text("16 位解锁码应急强开") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Spacer(Modifier.height(6.dp))
+        Button(
+            onClick = { store.executeUnlock("ORPHAN_RECOVERY", unlockCodeInput) },
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("解锁码强开") }
+    }
+}
+
+@Composable
+fun GeneralSettingsScreen(store: AppStateStore, onBack: () -> Unit) {
+    var minsStr by remember { mutableStateOf(store.focusMinutesSetting.toString()) }
+    var newQ by remember { mutableStateOf("") }
+    var newA by remember { mutableStateOf("") }
+
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 96.dp)) {
+        SubpageTopBar("专注与 QTE 自定义设置", onBack)
+        OutlinedTextField(value = minsStr, onValueChange = { minsStr = it.filter { c -> c.isDigit() } }, label = { Text("单次专注时长（分钟）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = store.strictAntiSwitch, onCheckedChange = { store.strictAntiSwitch = it })
+            Text("开启切出后台判败惩罚", fontSize = 12.sp)
+        }
+        Button(onClick = {
+            store.focusMinutesSetting = (minsStr.toIntOrNull() ?: 25).coerceIn(1, 180)
+            store.showToast("专注设置已保存")
+        }) { Text("保存专注设置") }
+
+        Spacer(Modifier.height(14.dp))
+        Text("自定义 QTE 题库 (${store.qteBank.size} 题)", fontWeight = FontWeight.Bold)
+        store.qteBank.forEach { q ->
+            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("${q.question} -> ${q.answer}", fontSize = 12.sp)
+                if (store.qteBank.size > 1) {
+                    TextButton(onClick = { store.qteBank.remove(q) }) { Text("删除", color = Color(0xFFF87171)) }
+                }
+            }
+        }
+        OutlinedTextField(value = newQ, onValueChange = { newQ = it }, label = { Text("新题目") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = newA, onValueChange = { newA = it }, label = { Text("对应答案") }, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = {
+            if (newQ.isNotBlank() && newA.isNotBlank()) {
+                store.qteBank.add(QteItem("qte_${System.currentTimeMillis()}", newQ.trim(), newA.trim()))
+                newQ = ""; newA = ""
+            }
+        }) { Text("+ 添加 QTE 题目") }
+    }
+}
