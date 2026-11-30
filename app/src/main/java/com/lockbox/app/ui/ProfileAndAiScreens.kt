@@ -1,5 +1,7 @@
 package com.lockbox.app.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -45,15 +47,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lockbox.app.BuildConfig
 import com.lockbox.app.ble.BleConnectionState
 import com.lockbox.app.ble.RealBleLockController
 import com.lockbox.app.core.AppLanguage
+import com.lockbox.app.core.AppUpdateChecker
 import com.lockbox.app.core.LockLifecycleState
 import com.lockbox.app.core.QteItem
+import com.lockbox.app.core.UpdateCheckResult
 import com.lockbox.app.core.tr
 import com.lockbox.app.data.AppStateStore
 import kotlinx.coroutines.launch
@@ -653,6 +659,58 @@ fun GeneralSettingsScreen(store: AppStateStore, onBack: () -> Unit) {
                 onClick = { store.clearAiChatLogs() },
                 modifier = Modifier.weight(1f),
             ) { Text("清理 AI 对话 (${store.aiLogs.size})", fontSize = 12.sp) }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+        var checkingUpdate by remember { mutableStateOf(false) }
+        var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
+        val editionLabel = if (BuildConfig.ENABLE_KAOYAN_VOCAB) "考研版" else "通用版"
+        Text("应用版本与更新检测", fontWeight = FontWeight.Bold)
+        Text(
+            "当前版本：v${BuildConfig.VERSION_NAME} ($editionLabel) · NanLu3141/smart-lockbox",
+            fontSize = 11.sp,
+            color = Color(0xFF94A3B8),
+        )
+        Spacer(Modifier.height(6.dp))
+        Button(
+            enabled = !checkingUpdate,
+            onClick = {
+                checkingUpdate = true
+                scope.launch {
+                    updateResult = AppUpdateChecker.checkLatestUpdate(
+                        currentVersion = BuildConfig.VERSION_NAME,
+                        isKaoyanEdition = BuildConfig.ENABLE_KAOYAN_VOCAB,
+                    )
+                    checkingUpdate = false
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (checkingUpdate) "检测中..." else "手动检测更新") }
+        updateResult?.let { res ->
+            Spacer(Modifier.height(8.dp))
+            Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        res.message,
+                        fontSize = 12.sp,
+                        color = if (res.hasUpdate) Color(0xFF2DD4BF) else Color(0xFFCBD5E1),
+                    )
+                    res.downloadUrl?.let { dlUrl ->
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(dlUrl)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(if (res.hasUpdate) "前往下载新安装包" else "打开 GitHub 查看") }
+                    }
+                }
+            }
         }
     }
 }
