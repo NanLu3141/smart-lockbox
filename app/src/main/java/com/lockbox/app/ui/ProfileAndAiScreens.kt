@@ -123,8 +123,11 @@ private fun ProfileMenuRow(title: String, sub: String, onClick: () -> Unit) {
 @Composable
 fun AiChatScreen(store: AppStateStore, onOpenSettings: () -> Unit, onBack: () -> Unit) {
     var input by remember { mutableStateOf("") }
+    var showTable by remember { mutableStateOf(true) }
     val p = store.activePersona()
     val online = store.apiBaseUrl.isNotBlank() && store.apiKey.isNotBlank() && store.apiModel.isNotBlank()
+    val rec = store.aiRecordTable
+    val memCount = store.aiLogs.count { it.sourceTag != "SYSTEM" && !it.sourceTag.startsWith("OFFLINE_BLOCKED") }.coerceAtMost(30)
 
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0E1621)).padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -132,10 +135,44 @@ fun AiChatScreen(store: AppStateStore, onOpenSettings: () -> Unit, onBack: () ->
                 TextButton(onClick = onBack) { Text("‹ 返回") }
                 Column {
                     Text(p.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    Text(if (online) "online · AI 监管中" else "offline · 离线申请无效", fontSize = 10.sp, color = if (online) Color(0xFF2DD4BF) else Color(0xFFF87171))
+                    Text(if (online) "online · 记忆 ${memCount}/30 条" else "offline · 离线申请无效", fontSize = 10.sp, color = if (online) Color(0xFF2DD4BF) else Color(0xFFF87171))
                 }
             }
             OutlinedButton(onClick = onOpenSettings) { Text("API设置", fontSize = 11.sp) }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFF162235),
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { showTable = !showTable },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("本局监管档案表（AI 实时可见）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
+                    Text(if (showTable) "收起 ▲" else "展开 ▼", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                }
+                if (showTable) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("申请开锁：${rec.unlockRequestCount} 次", fontSize = 11.sp, color = Color(0xFFE2E8F0))
+                        Text("驳回申请：${rec.rejectCount} 次", fontSize = 11.sp, color = Color(0xFFFCA5A5))
+                    }
+                    Spacer(Modifier.height(3.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("AI加时：${rec.addTimeCount} 次 / ${rec.addTimeTotalMinutes}m", fontSize = 11.sp, color = Color(0xFFFBBF24))
+                        Text("AI冻结：${rec.freezeCount} 次 / ${rec.freezeTotalMinutes}m", fontSize = 11.sp, color = Color(0xFF7DD3FC))
+                    }
+                    Spacer(Modifier.height(3.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("AI减时：${rec.reduceTimeCount} 次 / ${rec.reduceTimeTotalMinutes}m", fontSize = 11.sp, color = Color(0xFF2DD4BF))
+                        Text("今日贿赂：${store.dailyBribeCount}/2 次", fontSize = 11.sp, color = Color(0xFFCBD5E1))
+                    }
+                }
+            }
         }
 
         LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp)) {
@@ -182,6 +219,9 @@ fun AiSettingsScreen(store: AppStateStore, onBack: () -> Unit) {
     var url by remember { mutableStateOf(store.apiBaseUrl) }
     var model by remember { mutableStateOf(store.apiModel) }
     var key by remember { mutableStateOf(store.apiKey) }
+    var testingApi by remember { mutableStateOf(false) }
+    var testOk by remember { mutableStateOf<Boolean?>(null) }
+    var testResult by remember { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 96.dp)) {
         SubpageTopBar("AI 监管与模型设置", onBack)
@@ -210,7 +250,46 @@ fun AiSettingsScreen(store: AppStateStore, onBack: () -> Unit) {
         Spacer(Modifier.height(6.dp))
         OutlinedTextField(value = key, onValueChange = { key = it }, label = { Text("密钥 (API Key)") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), singleLine = true)
         Spacer(Modifier.height(8.dp))
-        Button(onClick = { store.saveApiConfig(url, model, key) }, modifier = Modifier.fillMaxWidth()) { Text("保存 API 与模型") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = { store.saveApiConfig(url, model, key) },
+                modifier = Modifier.weight(1f),
+            ) { Text("保存 API 与模型") }
+            OutlinedButton(
+                enabled = !testingApi,
+                onClick = {
+                    store.saveApiConfig(url, model, key)
+                    testingApi = true
+                    testResult = "正在连接测试，请稍候..."
+                    testOk = null
+                    store.testApiConfig(url, model, key) { ok, msg ->
+                        testingApi = false
+                        testOk = ok
+                        testResult = msg
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text(if (testingApi) "检测中..." else "测试连接") }
+        }
+        if (testResult.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFF161F33),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = testResult,
+                    fontSize = 12.sp,
+                    color = when (testOk) {
+                        true -> Color(0xFF2DD4BF)
+                        false -> Color(0xFFF87171)
+                        null -> Color(0xFFCBD5E1)
+                    },
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
     }
 }
 

@@ -121,6 +121,29 @@ data class AiChatLog(
     val timeText: String,
 )
 
+data class AiWardenRecordTable(
+    val unlockRequestCount: Int = 0,
+    val addTimeCount: Int = 0,
+    val addTimeTotalMinutes: Int = 0,
+    val reduceTimeCount: Int = 0,
+    val reduceTimeTotalMinutes: Int = 0,
+    val freezeCount: Int = 0,
+    val freezeTotalMinutes: Int = 0,
+    val rejectCount: Int = 0,
+) {
+    fun toMarkdownTable(bribeCount: Int): String = """
+【本局监管统计表】
+| 统计项 | 次数 | 累计时长 |
+| --- | --- | --- |
+| 申请开锁 | ${unlockRequestCount}次 | - |
+| AI加时 | ${addTimeCount}次 | ${addTimeTotalMinutes}分钟 |
+| AI减时 | ${reduceTimeCount}次 | ${reduceTimeTotalMinutes}分钟 |
+| AI冻结 | ${freezeCount}次 | ${freezeTotalMinutes}分钟 |
+| 驳回申请 | ${rejectCount}次 | - |
+| 今日贿赂 | ${bribeCount}/2次 | - |
+    """.trimIndent()
+}
+
 data class LockSession(
     val sessionId: String,
     val mode: LockMode,

@@ -18,6 +18,7 @@ import com.lockbox.app.ble.RealBleLockController
 import androidx.compose.ui.graphics.Color
 import com.lockbox.app.core.AiChatLog
 import com.lockbox.app.core.AiPersona
+import com.lockbox.app.core.AiWardenRecordTable
 import com.lockbox.app.core.BossThemePalette
 import com.lockbox.app.core.ClockAnchor
 import com.lockbox.app.core.DiaryEntry
@@ -126,6 +127,7 @@ class AppStateStore(
             timeText = nowTime(),
         )
     )
+    var aiRecordTable by mutableStateOf(AiWardenRecordTable())
 
     var toastMessage by mutableStateOf<String?>(null)
 
@@ -370,6 +372,13 @@ class AppStateStore(
         showToast("API 与模型配置已加密保存")
     }
 
+    fun testApiConfig(url: String, model: String, key: String, onResult: (Boolean, String) -> Unit) {
+        scope.launch {
+            val (ok, msg) = aiClient.testConnection(url, model, key)
+            onResult(ok, msg)
+        }
+    }
+
     fun updatePersona(updated: AiPersona) {
         val idx = personas.indexOfFirst { it.personaId == updated.personaId }
         if (idx >= 0) personas[idx] = updated
@@ -444,6 +453,7 @@ class AppStateStore(
                 fogEnabled = fogEnabled,
             )
             lockState = LockLifecycleState.LOCKED
+            aiRecordTable = AiWardenRecordTable()
             addAudit("BLE 闭锁成功！模式=${wardenMode.label}, Boss=${boss.name}")
             showToast("已正式上锁")
         }
@@ -480,6 +490,7 @@ class AppStateStore(
                 lockState = LockLifecycleState.SETTLED
                 session = null
                 loanActive = false
+                aiRecordTable = AiWardenRecordTable()
                 for (i in diaryEntries.indices) {
                     diaryEntries[i] = diaryEntries[i].copy(sealed = false)
                 }
@@ -633,6 +644,11 @@ class AppStateStore(
 
     fun sendToAi(message: String, bribeCoins: Int? = null, bribeGoal: String? = null, bribePlea: String? = null) {
         val userText = if (bribeCoins != null) "[上交 $bribeCoins 金币] 诉求：$bribeGoal | $bribePlea" else message
+        val historySnapshot = aiLogs.toList()
+        val unlockKeywords = listOf("开锁", "解锁", "放风", "放我", "打开", "放出去", "解开", "提前结束")
+        if (unlockKeywords.any { userText.contains(it) }) {
+            aiRecordTable = aiRecordTable.copy(unlockRequestCount = aiRecordTable.unlockRequestCount + 1)
+        }
         aiLogs.add(AiChatLog(isUser = true, text = userText, sourceTag = "已发送", timeText = nowTime()))
 
         scope.launch {
@@ -650,6 +666,8 @@ class AppStateStore(
                 bribeCoins = bribeCoins,
                 bribeGoal = bribeGoal,
                 bribePlea = bribePlea,
+                history = historySnapshot,
+                recordTable = aiRecordTable,
             )
             aiLogs.add(AiChatLog(isUser = false, text = dec.reply, sourceTag = "${dec.sourceTag} · ${dec.action}", timeText = nowTime()))
             applyAiDecision(dec, bribeCoins ?: 0)
@@ -667,18 +685,38 @@ class AppStateStore(
                     baseHours = s.baseHours?.plus(dec.minutes / 60.0),
                     totalBossRegenHp = s.totalBossRegenHp + hp,
                 )
+                aiRecordTable = aiRecordTable.copy(
+                    addTimeCount = aiRecordTable.addTimeCount + 1,
+                    addTimeTotalMinutes = aiRecordTable.addTimeTotalMinutes + dec.minutes,
+                )
                 addAudit("AI 监管加时 ${dec.minutes} 分钟 (+$hp HP)")
                 showToast("AI 监管已加时 ${dec.minutes} 分钟")
             }
             "reduce_time" -> {
                 val hp = ((dec.minutes / 60.0) * 200).toInt()
                 session = s.copy(bossHpCurrent = (s.bossHpCurrent - hp).coerceAtLeast(0))
+                aiRecordTable = aiRecordTable.copy(
+                    reduceTimeCount = aiRecordTable.reduceTimeCount + 1,
+                    reduceTimeTotalMinutes = aiRecordTable.reduceTimeTotalMinutes + dec.minutes,
+                )
                 if (session?.bossHpCurrent == 0) handleBossDefeated()
             }
-            "freeze_lock" -> session = s.copy(frozenUntilMs = System.currentTimeMillis() + dec.minutes * 60_000L)
+            "freeze_lock" -> {
+                val base = maxOf(s.frozenUntilMs, System.currentTimeMillis())
+                session = s.copy(frozenUntilMs = base + dec.minutes * 60_000L)
+                aiRecordTable = aiRecordTable.copy(
+                    freezeCount = aiRecordTable.freezeCount + 1,
+                    freezeTotalMinutes = aiRecordTable.freezeTotalMinutes + dec.minutes,
+                )
+                addAudit("AI 监管冻结 ${dec.minutes} 分钟")
+                showToast("AI 监管已冻结 ${dec.minutes} 分钟")
+            }
             "unfreeze_lock" -> session = s.copy(frozenUntilMs = 0L)
             "unlock_now" -> executeUnlock("AI_WARDEN_UNLOCK")
             "approve_temp_unlock" -> executeUnlock("TEMP_BREAK")
+            "reject_request" -> {
+                aiRecordTable = aiRecordTable.copy(rejectCount = aiRecordTable.rejectCount + 1)
+            }
             "respond_bribe" -> {
                 if (dec.bribeDecision == "ACCEPT") {
                     coins = (coins - bribeCoins).coerceAtLeast(0)
