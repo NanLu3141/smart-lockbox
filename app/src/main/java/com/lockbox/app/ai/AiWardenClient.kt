@@ -55,13 +55,17 @@ object LocalPolicyGuard {
         }
 
         if (action == "add_time") {
-            minutes = minutes.coerceIn(5, 360)
-            val hpNeed = ((minutes / 60.0) * 200).toInt()
-            val maxRegen = (session.bossHpMax * 0.25).toInt() - session.totalBossRegenHp
-            if (hpNeed > maxRegen) {
-                intercepted = true
-                reason = "AI 加时超出 25% 单局上限，已钳位"
-                minutes = ((maxRegen / 200.0) * 60).toInt().coerceAtLeast(0)
+            minutes = if (session.maxLockMs == null) {
+                minutes.coerceIn(1, 1440)
+            } else {
+                val capped = minutes.coerceIn(1, 360)
+                val hpNeed = ((capped / 60.0) * 200).toInt()
+                val maxRegen = (session.bossHpMax * 0.25).toInt() - session.totalBossRegenHp
+                if (hpNeed > maxRegen) {
+                    intercepted = true
+                    reason = "AI 加时超出 25% 单局上限，已钳位"
+                    ((maxRegen / 200.0) * 60).toInt().coerceAtLeast(0)
+                } else capped
             }
         } else if (action == "reduce_time") {
             if (minutes !in 1..120) {

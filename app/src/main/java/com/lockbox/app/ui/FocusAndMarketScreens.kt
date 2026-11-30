@@ -291,21 +291,27 @@ fun FateDrawScreen(store: AppStateStore, onBack: () -> Unit) {
 
 @Composable
 fun DailyCheckScreen(store: AppStateStore, onBack: () -> Unit) {
-    val todayKey = store.todayDateKey()
-    val pendingSchedules = store.schedules[todayKey]?.filter { !it.done }.orEmpty()
-    var selectedScheduleId by remember { mutableStateOf<String?>(null) }
+    val pendingPair = store.pendingScheduleCheck
+    val activeDateKey = pendingPair?.first ?: store.todayDateKey()
+    val pendingSchedules = store.schedules[activeDateKey]?.filter { !it.done }.orEmpty()
+    var selectedScheduleId by remember(pendingPair) { mutableStateOf(pendingPair?.second) }
     var note by remember { mutableStateOf("") }
     var math by remember { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-        SubpageTopBar("检查节点核验", onBack)
+        SubpageTopBar("检查节点核验", { store.pendingScheduleCheck = null; onBack() })
         if (pendingSchedules.isNotEmpty()) {
-            Text("选择核验目标：", fontSize = 12.sp, color = Color(0xFF94A3B8))
+            Text("当前核验目标：", fontSize = 12.sp, color = Color(0xFF94A3B8))
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = { selectedScheduleId = null }) { Text("日常打卡", fontSize = 11.sp) }
+                OutlinedButton(onClick = { selectedScheduleId = null }) {
+                    Text(if (selectedScheduleId == null) "✓ 日常打卡" else "日常打卡", fontSize = 11.sp)
+                }
                 pendingSchedules.take(2).forEach { sch ->
-                    OutlinedButton(onClick = { selectedScheduleId = sch.id }) { Text(sch.title.take(6), fontSize = 11.sp) }
+                    val sel = selectedScheduleId == sch.id
+                    OutlinedButton(onClick = { selectedScheduleId = sch.id }) {
+                        Text(if (sel) "✓ ${sch.title.take(6)}" else sch.title.take(6), fontSize = 11.sp)
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -332,7 +338,7 @@ fun DailyCheckScreen(store: AppStateStore, onBack: () -> Unit) {
                 if (note.trim().length < 8) { store.showToast("复盘至少 8 个字"); return@Button }
                 if (math.trim() != "45") { store.showToast("算术校验错误"); return@Button }
                 if (selectedScheduleId != null) {
-                    store.completeSchedule(todayKey, selectedScheduleId!!)
+                    store.completeSchedule(activeDateKey, selectedScheduleId!!)
                 } else {
                     store.dealDamage(450, "DAILY", "检查节点打卡")
                     if (store.dailyTaskCount < 3) {
@@ -340,6 +346,7 @@ fun DailyCheckScreen(store: AppStateStore, onBack: () -> Unit) {
                         store.awardCoins(60, "日常奖励")
                     }
                 }
+                store.pendingScheduleCheck = null
                 store.showToast("核验通过")
                 onBack()
             },

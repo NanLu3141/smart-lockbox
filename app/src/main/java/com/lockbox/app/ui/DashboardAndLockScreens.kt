@@ -251,7 +251,10 @@ fun DashboardScreen(
                         if (item.done) {
                             Text("已完成", fontSize = 11.sp, color = Color(0xFF2DD4BF))
                         } else {
-                            OutlinedButton(onClick = onGoCheck) { Text("去核验", fontSize = 11.sp) }
+                            OutlinedButton(onClick = {
+                                store.pendingScheduleCheck = selectedDate to item.id
+                                onGoCheck()
+                            }) { Text("去核验", fontSize = 11.sp) }
                         }
                     }
                 }

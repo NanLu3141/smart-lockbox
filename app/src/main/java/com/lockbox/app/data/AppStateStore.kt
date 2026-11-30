@@ -96,7 +96,8 @@ class AppStateStore(
     val qteBank = mutableStateListOf<QteItem>().apply { addAll(GameCatalog.defaultQteBank) }
     val ownedHonorIds = mutableStateListOf<String>()
     val inventory = mutableStateMapOf<String, Int>()
-    val schedules = mutableStateMapOf<String, MutableList<ScheduleItem>>()
+    val schedules = mutableStateMapOf<String, List<ScheduleItem>>()
+    var pendingScheduleCheck by mutableStateOf<Pair<String, String>?>(null)
     val diaryEntries = mutableStateListOf<DiaryEntry>()
     val auditLogs = mutableStateListOf<String>()
 
@@ -137,7 +138,7 @@ class AppStateStore(
         customLockGrad2Hex = encryptedPrefs.getString("custom_lock2_hex", "#0EA5E9") ?: "#0EA5E9"
         customBgTintHex = encryptedPrefs.getString("custom_bg_hex", "#0D1322") ?: "#0D1322"
         val today = todayDateKey()
-        schedules[today] = mutableListOf(
+        schedules[today] = listOf(
             ScheduleItem("sch_1", "完成 1 次防切出专注", 25, false)
         )
         startClockTicker()
@@ -203,12 +204,14 @@ class AppStateStore(
         val s = session ?: return
         when (cmd.action) {
             "add_time" -> {
-                val hp = ((cmd.minutes / 60.0) * 200).toInt()
+                val hp = ((cmd.minutes / 60.0) * 200).toInt().coerceAtLeast(1)
                 session = s.copy(
-                    bossHpCurrent = (s.bossHpCurrent + hp).coerceAtMost(s.bossHpMax),
+                    bossHpCurrent = s.bossHpCurrent + hp,
+                    bossHpMax = s.bossHpMax + hp,
+                    baseHours = s.baseHours?.plus(cmd.minutes / 60.0),
                     totalBossRegenHp = s.totalBossRegenHp + hp,
                 )
-                addAudit("远程控制加时 ${cmd.minutes} 分钟")
+                addAudit("远程控制加时 ${cmd.minutes} 分钟 (+$hp HP)")
                 showToast("远程控制已加时 ${cmd.minutes} 分钟")
             }
             "reduce_time" -> {
@@ -558,10 +561,15 @@ class AppStateStore(
         val s = session ?: return
         when (dec.action) {
             "add_time" -> {
-                val hp = ((dec.minutes / 60.0) * 200).toInt()
-                val cap = (s.bossHpMax * 0.25).toInt()
-                val add = hp.coerceAtMost((cap - s.totalBossRegenHp).coerceAtLeast(0))
-                session = s.copy(bossHpCurrent = (s.bossHpCurrent + add).coerceAtMost(s.bossHpMax), totalBossRegenHp = s.totalBossRegenHp + add)
+                val hp = ((dec.minutes / 60.0) * 200).toInt().coerceAtLeast(1)
+                session = s.copy(
+                    bossHpCurrent = s.bossHpCurrent + hp,
+                    bossHpMax = s.bossHpMax + hp,
+                    baseHours = s.baseHours?.plus(dec.minutes / 60.0),
+                    totalBossRegenHp = s.totalBossRegenHp + hp,
+                )
+                addAudit("AI 监管加时 ${dec.minutes} 分钟 (+$hp HP)")
+                showToast("AI 监管已加时 ${dec.minutes} 分钟")
             }
             "reduce_time" -> {
                 val hp = ((dec.minutes / 60.0) * 200).toInt()
@@ -615,16 +623,16 @@ class AppStateStore(
     }
 
     fun addSchedule(dateKey: String, title: String, mins: Int) {
-        val list = schedules.getOrPut(dateKey) { mutableListOf() }
-        list.add(ScheduleItem("sch_${System.currentTimeMillis()}", title.trim(), mins.coerceAtLeast(5), false))
+        val cur = schedules[dateKey].orEmpty()
+        schedules[dateKey] = cur + ScheduleItem("sch_${System.currentTimeMillis()}", title.trim(), mins.coerceAtLeast(5), false)
     }
 
     fun completeSchedule(dateKey: String, id: String) {
-        val list = schedules[dateKey] ?: return
-        val idx = list.indexOfFirst { it.id == id }
-        if (idx >= 0 && !list[idx].done) {
-            list[idx] = list[idx].copy(done = true)
-            dealDamage(200, "DAILY", "完成日程: ${list[idx].title}")
+        val cur = schedules[dateKey] ?: return
+        val target = cur.find { it.id == id } ?: return
+        if (!target.done) {
+            schedules[dateKey] = cur.map { if (it.id == id) it.copy(done = true) else it }
+            dealDamage(200, "DAILY", "完成日程: ${target.title}")
         }
     }
 
