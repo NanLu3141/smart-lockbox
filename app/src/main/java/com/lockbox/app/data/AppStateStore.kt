@@ -21,6 +21,7 @@ import com.lockbox.app.core.AiPersona
 import com.lockbox.app.core.BossThemePalette
 import com.lockbox.app.core.ClockAnchor
 import com.lockbox.app.core.DiaryEntry
+import com.lockbox.app.core.FateCard
 import com.lockbox.app.core.GameCatalog
 import com.lockbox.app.core.LockLifecycleState
 import com.lockbox.app.core.LockMode
