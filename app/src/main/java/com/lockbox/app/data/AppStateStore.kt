@@ -569,14 +569,14 @@ class AppStateStore(
         nowTickMs = now
         if (card.coinsDelta > 0) coins += card.coinsDelta
         val s = session
-        if (s != null && card.hoursDelta < 0 && card.special == "DIRECT_HP") {
+        if (s != null && card.hoursDelta < 0 && card.effect == "DIRECT_HP") {
             val dmg = ((-card.hoursDelta) * 200).toInt().coerceAtLeast(1)
             dealDamage(dmg, "ITEM", "命运抽卡·${card.name}")
-        } else if (s != null && card.hoursDelta > 0 && card.special == "DIRECT_HP") {
+        } else if (s != null && card.hoursDelta > 0 && card.effect == "DIRECT_HP") {
             val regen = (card.hoursDelta * 200).toInt().coerceAtLeast(1)
             applyBossRegen(regen, "命运抽卡·${card.name}")
         }
-        when (card.special) {
+        when (card.effect) {
             "FREEZE_2H" -> {
                 if (s != null) {
                     val base = maxOf(s.frozenUntilMs, now)
