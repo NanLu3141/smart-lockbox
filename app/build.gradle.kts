@@ -16,6 +16,15 @@ android {
         versionName = "1.0.0"
     }
 
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("lockbox-debug.p12")
+            storePassword = "lockboxdebug"
+            keyAlias = "lockboxdebug"
+            keyPassword = "lockboxdebug"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
