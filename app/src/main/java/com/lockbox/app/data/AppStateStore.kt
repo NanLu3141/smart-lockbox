@@ -1,6 +1,9 @@
 package com.lockbox.app.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -37,6 +40,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -67,6 +72,9 @@ class AppStateStore(
     var clockAnchor by mutableStateOf(ClockAnchor())
 
     var userName by mutableStateOf("自律行者")
+    var userAvatarPath by mutableStateOf<String?>(null)
+    var boundDeviceMac by mutableStateOf<String?>(null)
+    var boundDeviceName by mutableStateOf<String?>(null)
     var equippedTitle by mutableStateOf("")
     var equippedFrame by mutableStateOf("")
 
@@ -112,6 +120,10 @@ class AppStateStore(
     var toastMessage by mutableStateOf<String?>(null)
 
     init {
+        userName = encryptedPrefs.getString("user_name", "自律行者") ?: "自律行者"
+        userAvatarPath = encryptedPrefs.getString("user_avatar_path", null)
+        boundDeviceMac = encryptedPrefs.getString("bound_device_mac", null)
+        boundDeviceName = encryptedPrefs.getString("bound_device_name", null)
         apiBaseUrl = encryptedPrefs.getString("api_base_url", "") ?: ""
         apiModel = encryptedPrefs.getString("api_model", "deepseek-chat") ?: "deepseek-chat"
         apiKey = encryptedPrefs.getString("api_key", "") ?: ""
@@ -214,6 +226,60 @@ class AppStateStore(
             "approve_temp_unlock" -> executeUnlock("TEMP_BREAK")
             "unlock_now" -> executeUnlock("REMOTE_WARDEN_UNLOCK")
         }
+    }
+
+    fun saveUserProfile(name: String) {
+        userName = name.trim().ifEmpty { "自律行者" }
+        encryptedPrefs.edit().putString("user_name", userName).apply()
+        showToast("个人名称已保存")
+    }
+
+    fun saveUserAvatarFromUri(uri: Uri) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                val input = context.contentResolver.openInputStream(uri) ?: return@launch
+                val bmp = input.use { BitmapFactory.decodeStream(it) } ?: return@launch
+                val side = minOf(bmp.width, bmp.height)
+                val x = (bmp.width - side) / 2
+                val y = (bmp.height - side) / 2
+                val cropped = Bitmap.createBitmap(bmp, x, y, side, side)
+                val scaled = Bitmap.createScaledBitmap(cropped, 160, 160, true)
+                val outFile = File(context.filesDir, "user_avatar_${System.currentTimeMillis()}.jpg")
+                FileOutputStream(outFile).use { fos ->
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 85, fos)
+                }
+                userAvatarPath = outFile.absolutePath
+                encryptedPrefs.edit().putString("user_avatar_path", userAvatarPath).apply()
+                showToast("头像已更新")
+            } catch (_: Exception) {
+                showToast("头像读取失败")
+            }
+        }
+    }
+
+    fun bindCurrentDevice(mac: String, name: String) {
+        boundDeviceMac = mac
+        boundDeviceName = name
+        encryptedPrefs.edit()
+            .putString("bound_device_mac", mac)
+            .putString("bound_device_name", name)
+            .apply()
+        addAudit("已绑定蓝牙锁盒：$name ($mac)")
+        showToast("设备已绑定，硬件测试入口已关闭")
+    }
+
+    fun unbindDevice() {
+        if (lockState != LockLifecycleState.IDLE && lockState != LockLifecycleState.SETTLED) {
+            showToast("锁局进行中禁止解除绑定")
+            return
+        }
+        boundDeviceMac = null
+        boundDeviceName = null
+        encryptedPrefs.edit()
+            .remove("bound_device_mac")
+            .remove("bound_device_name")
+            .apply()
+        showToast("已解除设备绑定")
     }
 
     fun saveRemoteRelayUrl(url: String) {

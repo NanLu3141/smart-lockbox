@@ -1,5 +1,7 @@
 package com.lockbox.app.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +59,9 @@ fun ProfileTabScreen(store: AppStateStore, ble: RealBleLockController, onOpenSub
     val mac by ble.connectedMac.collectAsState()
     var editingName by remember { mutableStateOf(false) }
     var nameInput by remember { mutableStateOf(store.userName) }
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) store.saveUserAvatarFromUri(uri)
+    }
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 96.dp)) {
         Surface(
@@ -69,18 +74,27 @@ fun ProfileTabScreen(store: AppStateStore, ble: RealBleLockController, onOpenSub
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("LOCKBOX ID", fontSize = 11.sp, color = Color(0xFF8B9BB8), fontWeight = FontWeight.Bold)
-                    TextButton(onClick = { editingName = !editingName }) { Text(if (editingName) "取消" else "编辑名称") }
+                    Row {
+                        TextButton(onClick = { avatarPicker.launch("image/*") }) { Text("更换头像") }
+                        TextButton(onClick = { editingName = !editingName }) { Text(if (editingName) "取消" else "编辑名称") }
+                    }
                 }
                 if (editingName) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(value = nameInput, onValueChange = { nameInput = it }, modifier = Modifier.weight(1f), singleLine = true)
                         Spacer(Modifier.width(8.dp))
-                        Button(onClick = { store.userName = nameInput.trim().ifEmpty { "自律行者" }; editingName = false }) { Text("保存") }
+                        Button(onClick = { store.saveUserProfile(nameInput); editingName = false }) { Text("保存") }
                     }
                 } else {
-                    Text("${store.userName} ${if (store.equippedTitle.isNotEmpty()) "[${store.equippedTitle}]" else ""}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        UserAvatarCircle(store.userAvatarPath, 48)
+                        Column {
+                            Text("${store.userName} ${if (store.equippedTitle.isNotEmpty()) "[${store.equippedTitle}]" else ""}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("绑定设备: ${store.boundDeviceMac ?: "未绑定"}", fontSize = 12.sp, color = Color(0xFF8B9BB8))
+                        }
+                    }
                 }
-                Text("绑定 MAC: ${mac ?: "未绑定"}", fontSize = 12.sp, color = Color(0xFF8B9BB8))
+                Spacer(Modifier.height(6.dp))
                 Text("荣誉点: ${store.honorPoints} | AI: ${store.activePersona().name}", fontSize = 12.sp, color = Color(0xFF2DD4BF))
             }
         }
@@ -88,8 +102,8 @@ fun ProfileTabScreen(store: AppStateStore, ble: RealBleLockController, onOpenSub
         Spacer(Modifier.height(12.dp))
         ProfileMenuRow("AI 监管聊天室", "所有申请须经在线 AI 审核同意，离线无效") { onOpenSub(SubPage.AI_CHAT) }
         ProfileMenuRow("AI 性格、背景故事与 API 设置", "锁局中人设锁定，仅可修改 API 与模型") { onOpenSub(SubPage.AI_SETTINGS) }
-        ProfileMenuRow("蓝牙设备扫描与解锁码", "扫描 KS-CB 设备、查看电量与真实开锁测试") { onOpenSub(SubPage.BLE_SCAN) }
-        ProfileMenuRow("专注时长与自定义 QTE 设置", "自定义防切出时长与 QTE 题库") { onOpenSub(SubPage.GENERAL_SETTINGS) }
+        ProfileMenuRow("蓝牙设备扫描与解锁码", "扫描 KS-CB 设备、查看电量与解锁码应急通道") { onOpenSub(SubPage.BLE_SCAN) }
+        ProfileMenuRow("界面配色、专注与远程设置", "自定义主题颜色、远程中转、专注时长与 QTE 题库") { onOpenSub(SubPage.GENERAL_SETTINGS) }
     }
 }
 
@@ -205,17 +219,25 @@ fun BleScanScreen(store: AppStateStore, ble: RealBleLockController, onBack: () -
     val bleState by ble.connectionState.collectAsState()
     val devices by ble.scannedDevices.collectAsState()
     val mac by ble.connectedMac.collectAsState()
+    val connName by ble.connectedDeviceName.collectAsState()
     val battery by ble.batteryLevel.collectAsState()
     val log by ble.lastLog.collectAsState()
     val scope = rememberCoroutineScope()
     var unlockCodeInput by remember { mutableStateOf("") }
+    val isBoundToCurrent = mac != null && store.boundDeviceMac == mac
+    val isUnlockedState = store.lockState == LockLifecycleState.IDLE || store.lockState == LockLifecycleState.SETTLED
 
-    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 96.dp)) {
-        SubpageTopBar("蓝牙设备扫描 (KS-CB)", onBack)
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
+        SubpageTopBar("蓝牙设备扫描与绑定", onBack)
         Surface(shape = RoundedCornerShape(16.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp)) {
-                Text("状态：${bleState.name} | MAC: ${mac ?: "未连接"}", fontWeight = FontWeight.Bold)
-                Text("实时电量 (0x2A19)：${battery?.let { "${it}%" } ?: "--%"}", fontSize = 12.sp, color = Color(0xFF2DD4BF))
+                Text("连接状态：${bleState.name} | 当前 MAC: ${mac ?: "未连接"}", fontWeight = FontWeight.Bold)
+                Text(
+                    "绑定状态：${if (store.boundDeviceMac != null) "已绑定 ${store.boundDeviceName ?: ""} (${store.boundDeviceMac})" else "未绑定 — 请先连接并测试后绑定"}",
+                    fontSize = 12.sp,
+                    color = if (store.boundDeviceMac != null) Color(0xFF2DD4BF) else Color(0xFFFBBF24),
+                )
+                Text("实时电量：${battery?.let { "${it}%" } ?: "--%"}", fontSize = 12.sp, color = Color(0xFF94A3B8))
                 Text(log, fontSize = 11.sp, color = Color(0xFF8B9BB8), modifier = Modifier.padding(top = 4.dp))
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -224,6 +246,33 @@ fun BleScanScreen(store: AppStateStore, ble: RealBleLockController, onBack: () -
                     }
                     OutlinedButton(onClick = { scope.launch { ble.readBattery() } }) { Text("读电量") }
                     OutlinedButton(onClick = { ble.disconnect() }) { Text("断开") }
+                }
+                if (store.boundDeviceMac != null && isUnlockedState) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = { store.unbindDevice() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("解除设备绑定")
+                    }
+                }
+            }
+        }
+
+        // 仅在「已连接」且「尚未绑定」时允许首次硬件测试，绑定后测试入口彻底消失
+        if (bleState == BleConnectionState.READY && mac != null && !isBoundToCurrent && store.boundDeviceMac == null) {
+            Spacer(Modifier.height(10.dp))
+            Surface(shape = RoundedCornerShape(16.dp), color = Color(0xFF1E293B), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text("首次连接硬件测试与绑定", fontWeight = FontWeight.Bold, color = Color(0xFFFBBF24))
+                    Text("请先测试开锁/闭锁确认硬件响应正常，点击绑定后将关闭测试按钮以防作弊。", fontSize = 11.sp, color = Color(0xFFCBD5E1))
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { scope.launch { ble.sendUnlock() } }, modifier = Modifier.weight(1f)) { Text("测试开锁") }
+                        OutlinedButton(onClick = { scope.launch { ble.sendLock() } }, modifier = Modifier.weight(1f)) { Text("测试闭锁") }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { store.bindCurrentDevice(mac!!, connName ?: "KS-CB") },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("测试正常，确认绑定此锁盒") }
                 }
             }
         }

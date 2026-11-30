@@ -2,6 +2,7 @@ package com.lockbox.app.ui
 
 import android.Manifest
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -91,6 +92,15 @@ fun LockboxApp(store: AppStateStore, ble: RealBleLockController) {
         if (store.toastMessage != null) {
             delay(2500)
             store.toastMessage = null
+        }
+    }
+
+    // 系统返回键优先返回上一级界面，仅在首页根视图时退出软件
+    BackHandler(enabled = subPage != null || currentTab != MainTab.DASHBOARD) {
+        if (subPage != null) {
+            subPage = null
+        } else {
+            currentTab = MainTab.DASHBOARD
         }
     }
 

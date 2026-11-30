@@ -1,6 +1,8 @@
 package com.lockbox.app.ui
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -26,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -54,6 +58,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -75,6 +81,34 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+@Composable
+fun UserAvatarCircle(avatarPath: String?, sizeDp: Int = 40) {
+    val bmp = remember(avatarPath) {
+        avatarPath?.let { path ->
+            try { BitmapFactory.decodeFile(path)?.asImageBitmap() } catch (_: Exception) { null }
+        }
+    }
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(CircleShape)
+            .background(Color(0xFF1D2842))
+            .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = "用户头像",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Icon(Icons.Default.Person, contentDescription = "默认头像", tint = Color.White, modifier = Modifier.size((sizeDp * 0.55f).dp))
+        }
+    }
+}
 
 @Composable
 fun SubpageTopBar(title: String, onBack: () -> Unit) {
@@ -122,14 +156,17 @@ fun DashboardScreen(
                 Text(store.userName, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                 Text("早上好，愿你今天顺利", fontSize = 12.sp, color = Color(0xFF94A3B8))
             }
-            Surface(shape = RoundedCornerShape(999.dp), color = Color(0xFF161F33)) {
-                Text(
-                    "${store.coins} 金币",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFFFBBF24),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(shape = RoundedCornerShape(999.dp), color = Color(0xFF161F33)) {
+                    Text(
+                        "${store.coins} 金币",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFBBF24),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+                UserAvatarCircle(store.userAvatarPath, 38)
             }
         }
 
@@ -462,7 +499,7 @@ fun SetupScreen(
                     OutlinedTextField(
                         value = remoteMaxAddStr,
                         onValueChange = { remoteMaxAddStr = it.filter { c -> c.isDigit() } },
-                        label = { Text("单次远程最大加时（分钟）", color = Color(0xFF94A3B8)) },
+                        label = { Text("单次远程最大加时（分钟，0 表示不设上限）", color = Color(0xFF94A3B8)) },
                         colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
@@ -492,7 +529,7 @@ fun SetupScreen(
                         allowTimeAdjust = remoteAllowTime,
                         allowFreeze = remoteAllowFreeze,
                         allowUnlock = remoteAllowUnlock,
-                        dailyMaxAddMinutes = (remoteMaxAddStr.toIntOrNull() ?: 240).coerceAtLeast(10),
+                        dailyMaxAddMinutes = (remoteMaxAddStr.toIntOrNull() ?: 0).coerceAtLeast(0),
                     ),
                     unlockCode16 = unlockCode16,
                 )
@@ -518,7 +555,17 @@ private fun WheelPickerColumn(
     val scope = rememberCoroutineScope()
 
     val centerIndex by remember {
-        derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, maxVal) }
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val visible = layoutInfo.visibleItemsInfo
+            if (visible.isEmpty()) {
+                selectedValue.coerceIn(0, maxVal)
+            } else {
+                val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
+                visible.minByOrNull { kotlin.math.abs((it.offset + it.size / 2) - viewportCenter) }
+                    ?.index?.coerceIn(0, maxVal) ?: selectedValue.coerceIn(0, maxVal)
+            }
+        }
     }
 
     LaunchedEffect(listState.isScrollInProgress) {

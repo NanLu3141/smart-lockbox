@@ -24,7 +24,11 @@ object RemotePolicyGuard {
         return when (cmd.action) {
             "add_time" -> {
                 if (!perms.allowTimeAdjust) return null
-                val mins = cmd.minutes.coerceIn(5, perms.dailyMaxAddMinutes.coerceAtLeast(5))
+                val mins = if (perms.dailyMaxAddMinutes > 0) {
+                    cmd.minutes.coerceIn(5, perms.dailyMaxAddMinutes.coerceAtLeast(5))
+                } else {
+                    cmd.minutes.coerceAtLeast(5)
+                }
                 val hpNeed = ((mins / 60.0) * 200).toInt()
                 val maxRegen = (session.bossHpMax * 0.25).toInt() - session.totalBossRegenHp
                 val clampedMins = if (hpNeed > maxRegen) ((maxRegen / 200.0) * 60).toInt().coerceAtLeast(0) else mins
