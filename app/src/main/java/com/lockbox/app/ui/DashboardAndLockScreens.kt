@@ -70,18 +70,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lockbox.app.R
 import com.lockbox.app.ble.RealBleLockController
+import com.lockbox.app.core.AppLanguage
 import com.lockbox.app.core.BossTemplate
 import com.lockbox.app.core.BossThemePalette
 import com.lockbox.app.core.GameCatalog
+import com.lockbox.app.core.LocalAppLanguage
 import com.lockbox.app.core.LockLifecycleState
 import com.lockbox.app.core.LockMode
 import com.lockbox.app.core.RemotePermissions
 import com.lockbox.app.core.UnlockCodeUtil
 import com.lockbox.app.core.WardenMode
-import com.lockbox.app.core.formatMinutesText
+import com.lockbox.app.core.formatMinutesTextLocalized
+import com.lockbox.app.core.localizedLabel
+import com.lockbox.app.core.tr
 import com.lockbox.app.data.AppStateStore
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -149,11 +154,20 @@ fun DashboardScreen(
     onGoCheck: () -> Unit,
 ) {
     val s = store.session
-    var selectedDate by remember { mutableStateOf(store.todayDateKey()) }
+    val lang = LocalAppLanguage.current
+    val todayKey = store.todayDateKey(store.nowTickMs)
+    var lastTodayKey by remember { mutableStateOf(todayKey) }
+    var selectedDate by remember { mutableStateOf(todayKey) }
+    LaunchedEffect(todayKey) {
+        if (selectedDate == lastTodayKey) {
+            selectedDate = todayKey
+        }
+        lastTodayKey = todayKey
+    }
     var showAddSchedule by remember { mutableStateOf(false) }
     var newScheduleText by remember { mutableStateOf("") }
 
-    val lockedText = formatMinutesText(store.clockAnchor.accumulatedLockedMs / 60_000L)
+    val lockedText = formatMinutesTextLocalized(store.clockAnchor.accumulatedLockedMs / 60_000L, lang)
     val daySchedules = store.schedules[selectedDate].orEmpty()
 
     Column(
@@ -173,11 +187,11 @@ fun DashboardScreen(
                     java.util.Calendar.getInstance().apply { timeInMillis = store.nowTickMs }.get(java.util.Calendar.HOUR_OF_DAY)
                 }
                 val greetingText = when (hourOfDay) {
-                    in 5..10 -> "早上好，愿你今天顺利"
-                    in 11..13 -> "中午好，记得适当休息"
-                    in 14..17 -> "下午好，保持专注节奏"
-                    in 18..22 -> "晚上好，今日自律进展如何"
-                    else -> "夜深了，早点休息别熬夜"
+                    in 5..10 -> tr("早上好，愿你今天顺利", "早安，願你今天順利", "Good morning, stay focused")
+                    in 11..13 -> tr("中午好，记得适当休息", "午安，記得適當休息", "Good afternoon, take a short rest")
+                    in 14..17 -> tr("下午好，保持专注节奏", "下午好，保持專注節奏", "Stay in the flow this afternoon")
+                    in 18..22 -> tr("晚上好，今日自律进展如何", "晚上好，今日自律進展如何", "Good evening, how's your progress?")
+                    else -> tr("夜深了，早点休息别熬夜", "夜深了，早點休息別熬夜", "Late night, remember to rest")
                 }
                 Text(store.userName, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                 Text(greetingText, fontSize = 12.sp, color = Color(0xFF94A3B8))
@@ -185,7 +199,7 @@ fun DashboardScreen(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(shape = RoundedCornerShape(999.dp), color = Color(0xFF161F33)) {
                     Text(
-                        "${store.coins} 金币",
+                        tr("${store.coins} 金币", "${store.coins} 金幣", "${store.coins} Coins"),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFFBBF24),
@@ -198,14 +212,25 @@ fun DashboardScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        // 7日可点击日历条
-        val nowMs = System.currentTimeMillis()
+        // 7日可点击日历条（随 store.nowTickMs 跨午夜自动刷新）
+        val weekLocale = if (lang == AppLanguage.EN) Locale.ENGLISH else Locale.SIMPLIFIED_CHINESE
         val fmtKey = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
         val fmtDay = remember { SimpleDateFormat("d", Locale.getDefault()) }
-        val fmtWeek = remember { SimpleDateFormat("EE", Locale.ENGLISH) }
+        val fmtWeek = remember(weekLocale) { SimpleDateFormat("EE", weekLocale) }
+        val baseCal = remember(todayKey) {
+            Calendar.getInstance().apply {
+                timeInMillis = store.nowTickMs
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+        }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             for (offset in -3..3) {
-                val d = Date(nowMs + offset * 86_400_000L)
+                val d = remember(todayKey, offset) {
+                    (baseCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, offset) }.time
+                }
                 val key = fmtKey.format(d)
                 val active = key == selectedDate
                 Column(
@@ -229,15 +254,26 @@ fun DashboardScreen(
         Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("$selectedDate 日程 (${daySchedules.count { it.done }}/${daySchedules.size})", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
-                    TextButton(onClick = { showAddSchedule = !showAddSchedule }) { Text("+ 添加日程") }
+                    Text(
+                        tr(
+                            "$selectedDate 日程 (${daySchedules.count { it.done }}/${daySchedules.size})",
+                            "$selectedDate 日程 (${daySchedules.count { it.done }}/${daySchedules.size})",
+                            "$selectedDate Tasks (${daySchedules.count { it.done }}/${daySchedules.size})",
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = Color.White,
+                    )
+                    TextButton(onClick = { showAddSchedule = !showAddSchedule }) {
+                        Text(tr("+ 添加日程", "+ 新增日程", "+ Add"))
+                    }
                 }
                 if (showAddSchedule) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = newScheduleText,
                             onValueChange = { newScheduleText = it },
-                            placeholder = { Text("输入日程内容", color = Color(0xFF64748B)) },
+                            placeholder = { Text(tr("输入日程内容", "輸入日程內容", "Enter task"), color = Color(0xFF64748B)) },
                             colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
                             modifier = Modifier.weight(1f),
                             singleLine = true,
@@ -249,7 +285,7 @@ fun DashboardScreen(
                                 newScheduleText = ""
                                 showAddSchedule = false
                             }
-                        }) { Text("保存") }
+                        }) { Text(tr("保存", "儲存", "Save")) }
                     }
                 }
                 daySchedules.forEach { item ->
@@ -260,12 +296,12 @@ fun DashboardScreen(
                     ) {
                         Text(item.title, fontSize = 12.sp, color = if (item.done) Color(0xFF64748B) else Color.White)
                         if (item.done) {
-                            Text("已完成", fontSize = 11.sp, color = Color(0xFF2DD4BF))
+                            Text(tr("已完成", "已完成", "Done"), fontSize = 11.sp, color = Color(0xFF2DD4BF))
                         } else {
                             OutlinedButton(onClick = {
                                 store.pendingScheduleCheck = selectedDate to item.id
                                 onGoCheck()
-                            }) { Text("去核验", fontSize = 11.sp) }
+                            }) { Text(tr("去核验", "去核驗", "Verify"), fontSize = 11.sp) }
                         }
                     }
                 }
@@ -344,9 +380,9 @@ fun DashboardScreen(
             listOf(theme.lockGrad1, theme.lockGrad2)
         }
         val displayedLockedText = when {
-            s == null -> "新建锁局"
-            fogActive -> "???（迷雾中）"
-            xrayActive -> "$lockedText · 透视 ${xraySec}s"
+            s == null -> tr("新建锁局", "新建鎖局", "New Lock Session")
+            fogActive -> tr("???（迷雾中）", "???（迷霧中）", "??? (Fog)")
+            xrayActive -> "$lockedText · ${tr("透视", "透視", "X-Ray")} ${xraySec}s"
             else -> lockedText
         }
         Box(
@@ -367,7 +403,7 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(s?.wardenMode?.label ?: "未上锁", fontSize = 11.sp, color = Color.White.copy(alpha = 0.9f))
+                    Text(s?.wardenMode?.localizedLabel(lang) ?: tr("未上锁", "未上鎖", "Unlocked"), fontSize = 11.sp, color = Color.White.copy(alpha = 0.9f))
                     if (isFrozen) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -378,10 +414,10 @@ fun DashboardScreen(
                         ) {
                             Icon(Icons.Default.AcUnit, contentDescription = "已冻结", tint = Color(0xFFE0F2FE), modifier = Modifier.size(13.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("已冻结 · 剩余 ${freezeMinsLeft}m", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFE0F2FE))
+                            Text(tr("已冻结 · 剩余 ${freezeMinsLeft}m", "已凍結 · 剩餘 ${freezeMinsLeft}m", "Frozen · ${freezeMinsLeft}m left"), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFE0F2FE))
                         }
                     } else {
-                        Text(store.lockState.label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(store.lockState.localizedLabel(lang), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -389,16 +425,22 @@ fun DashboardScreen(
                     Column {
                         Text(
                             when {
-                                s == null -> "点击配置并启动时间锁"
-                                isFrozen -> "极寒冻结生效中 · 自然掉血暂停"
-                                else -> "已锁定"
+                                s == null -> tr("点击配置并启动时间锁", "點擊配置並啟動時間鎖", "Tap to configure & start lock")
+                                isFrozen -> tr("极寒冻结生效中 · 自然掉血暂停", "極寒凍結生效中 · 自然掉血暫停", "Frozen · Natural decay paused")
+                                else -> tr("已锁定", "已鎖定", "Locked")
                             },
                             fontSize = 12.sp,
                             color = Color.White.copy(alpha = 0.9f),
                         )
                         Text(displayedLockedText, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                     }
-                    Text(if (s != null) "详情与开锁 ›" else "去建房 ›", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(
+                        if (s != null) tr("详情与开锁 ›", "詳情與開鎖 ›", "Details & Unlock ›")
+                        else tr("去建房 ›", "去建房 ›", "Setup ›"),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
                 }
             }
         }
@@ -429,6 +471,7 @@ fun SetupScreen(
     var remoteMaxAddStr by remember { mutableStateOf("240") }
     var fogEnabled by remember { mutableStateOf(false) }
 
+    val lang = LocalAppLanguage.current
     val mac by ble.connectedMac.collectAsState()
     val seed4 = remember(mac) { UnlockCodeUtil.generateRandomSeed4() }
     val unlockCode16 = remember(mac, seed4) { UnlockCodeUtil.derive16(mac, seed4) }
@@ -443,7 +486,7 @@ fun SetupScreen(
             .padding(horizontal = 16.dp)
             .padding(bottom = 28.dp),
     ) {
-        SubpageTopBar("新建锁局", onBack)
+        SubpageTopBar(tr("新建锁局", "新建鎖局", "New Lock Session"), onBack)
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LockMode.entries.forEach { m ->
@@ -455,7 +498,7 @@ fun SetupScreen(
                         containerColor = if (sel) MaterialTheme.colorScheme.primary else Color(0xFF1D2842),
                         contentColor = Color.White,
                     ),
-                ) { Text(m.label, fontSize = 12.sp, color = Color.White) }
+                ) { Text(m.localizedLabel(lang), fontSize = 12.sp, color = Color.White) }
             }
         }
 
@@ -500,7 +543,7 @@ fun SetupScreen(
 
             Spacer(Modifier.height(8.dp))
             Text(
-                "基准: ${formatMinutesText(totalMins)} | 纯挂机: ${formatMinutesText(totalHp)} | 积极自律: ${formatMinutesText((totalHp * 60) / 268)}",
+                "${tr("基准", "基準", "Base")}: ${formatMinutesTextLocalized(totalMins, lang)} | ${tr("纯挂机", "純掛機", "Idle")}: ${formatMinutesTextLocalized(totalHp, lang)} | ${tr("积极自律", "積極自律", "Active")}: ${formatMinutesTextLocalized((totalHp * 60) / 268, lang)}",
                 fontSize = 11.sp,
                 color = Color(0xFF2DD4BF),
             )
@@ -637,11 +680,19 @@ fun SetupScreen(
                     ),
                     unlockCode16 = unlockCode16,
                     fogEnabled = fogEnabled,
+                    onSuccess = onLocked,
                 )
-                onLocked()
             },
+            enabled = store.lockState != LockLifecycleState.VERIFYING_LOCK,
             modifier = Modifier.fillMaxWidth().height(48.dp),
-        ) { Text("立即驱动 BLE 上锁", fontWeight = FontWeight.Bold, color = Color.White) }
+        ) {
+            Text(
+                if (store.lockState == LockLifecycleState.VERIFYING_LOCK) tr("正在驱动 BLE 闭锁...", "正在驅動 BLE 閉鎖...", "Locking via BLE...")
+                else tr("立即驱动 BLE 上锁", "立即驅動 BLE 上鎖", "Lock via BLE Now"),
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+            )
+        }
     }
 }
 
@@ -771,23 +822,34 @@ fun BossDetailScreen(store: AppStateStore, previewBossId: String, onBack: () -> 
 @Composable
 fun LockDetailScreen(store: AppStateStore, ble: RealBleLockController, onBack: () -> Unit) {
     val s = store.session ?: return
+    val lang = LocalAppLanguage.current
     val battery by ble.batteryLevel.collectAsState()
     var unlockCodeInput by remember { mutableStateOf("") }
     val clipboard = LocalClipboardManager.current
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
-        SubpageTopBar("时间锁详情", onBack)
+        SubpageTopBar(tr("时间锁详情", "時間鎖詳情", "Lock Details"), onBack)
         val fogActive = store.isFogActive()
         val xrayActive = store.isXrayActive()
         val isFrozen = store.isFrozenActive()
         val freezeMinsLeft = if (isFrozen) ((s.frozenUntilMs - store.nowTickMs) / 60_000L).coerceAtLeast(1L) else 0L
-        val lockedText = if (fogActive) "???（迷雾中）" else formatMinutesText(store.clockAnchor.accumulatedLockedMs / 60_000L)
-        val maxText = if (fogActive) "???（迷雾中）" else s.maxLockMs?.let { formatMinutesText(it / 60_000L) } ?: "0（无上限叠加）"
-        val remText = if (fogActive) "???（迷雾中）" else formatMinutesText((s.bossHpCurrent.toLong()))
+        val lockedText = if (fogActive) "???（迷雾中）" else formatMinutesTextLocalized(store.clockAnchor.accumulatedLockedMs / 60_000L, lang)
+        val maxText = if (fogActive) "???（迷雾中）" else s.maxLockMs?.let { formatMinutesTextLocalized(it / 60_000L, lang) } ?: tr("0（无上限叠加）", "0（無上限疊加）", "0 (Unlimited)")
+        val remText = if (fogActive) "???（迷雾中）" else formatMinutesTextLocalized(s.bossHpCurrent.toLong(), lang)
 
         Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text("状态：${store.lockState.label} · ${s.wardenMode.label}", fontWeight = FontWeight.Bold, color = Color.White)
+                Text("${tr("状态", "狀態", "Status")}：${store.lockState.localizedLabel(lang)} · ${s.wardenMode.localizedLabel(lang)}", fontWeight = FontWeight.Bold, color = Color.White)
+                if (store.lockState == LockLifecycleState.TEMP_UNLOCKED && s.tempUnlockUntilMs > 0L) {
+                    val tempRemMins = ((s.tempUnlockUntilMs - store.nowTickMs) / 60_000L).coerceAtLeast(0L)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        tr("临时放风剩余：$tempRemMins 分钟", "臨時放風剩餘：$tempRemMins 分鐘", "Temp break remaining: ${tempRemMins}m"),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFBBF24),
+                    )
+                }
                 if (s.fogEnabled) {
                     Spacer(Modifier.height(4.dp))
                     Text("迷雾模式：已开启（开锁前不可取消）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFA5B4FC))
@@ -822,15 +884,36 @@ fun LockDetailScreen(store: AppStateStore, ble: RealBleLockController, onBack: (
                 }
             }
         }
+        if (store.loanActive) {
+            Spacer(Modifier.height(10.dp))
+            Surface(shape = RoundedCornerShape(16.dp), color = Color(0xFF3B1219), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        tr("黑市高利贷未还（需还 450 金币才可通关）", "黑市高利貸未還（需還 450 金幣才可通關）", "Loan Unpaid (450 coins required to unlock)"),
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFCA5A5),
+                        fontSize = 13.sp,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Button(
+                        onClick = { store.repayLoan() },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(tr("立即还款 450 金币（当前 ${store.coins} 币）", "立即還款 450 金幣（目前 ${store.coins} 幣）", "Repay 450 Coins (Balance: ${store.coins})"))
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 onClick = { store.executeUnlock("NORMAL") },
                 enabled = store.lockState == LockLifecycleState.UNLOCKABLE,
                 modifier = Modifier.weight(1f),
-            ) { Text("正常通关开锁") }
+            ) { Text(tr("正常通关开锁", "正常通關開鎖", "Unlock")) }
             if (store.lockState == LockLifecycleState.TEMP_UNLOCKED) {
-                Button(onClick = { store.relockFromTemp() }, modifier = Modifier.weight(1f)) { Text("归队上锁") }
+                Button(onClick = { store.relockFromTemp() }, modifier = Modifier.weight(1f)) { Text(tr("归队上锁", "歸隊上鎖", "Re-lock")) }
             }
         }
         if (battery != null && battery!! < 15) {

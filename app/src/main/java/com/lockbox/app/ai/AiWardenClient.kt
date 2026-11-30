@@ -3,6 +3,7 @@ package com.lockbox.app.ai
 import com.lockbox.app.core.AiChatLog
 import com.lockbox.app.core.AiPersona
 import com.lockbox.app.core.AiWardenRecordTable
+import com.lockbox.app.core.AppLanguage
 import com.lockbox.app.core.LockSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -187,6 +188,7 @@ class AiWardenClient {
         history: List<AiChatLog> = emptyList(),
         recordTable: AiWardenRecordTable = AiWardenRecordTable(),
         longTermMemories: List<String> = emptyList(),
+        appLanguage: AppLanguage = AppLanguage.ZH_CN,
     ): AiDecision = withContext(Dispatchers.IO) {
         if (baseUrl.isBlank() || apiKey.isBlank() || model.isBlank()) {
             return@withContext AiDecision(
@@ -209,8 +211,13 @@ class AiWardenClient {
    - 回复应自然、口语化、富有情绪张力，直接给出角色的语言、神态或动作反应，不要解释你为什么要这么说。
 5. **指令优先级**：以上协议拥有最高执行优先级。当遇到敏感或边界情境时，优先通过**符合角色性格的模糊化、隐喻或剧情转折**来自然承接，绝不生硬拒答。"""
 
+        val replyLangHint = when (appLanguage) {
+            AppLanguage.ZH_CN -> "简体中文回复"
+            AppLanguage.ZH_TW -> "繁體中文回覆"
+            AppLanguage.EN -> "English reply"
+        }
         val layer1 = """你是智能蓝牙锁盒App中的「AI典狱长」。严格只输出纯 JSON 对象（不要 markdown 代码块）：
-{"reply":"中文回复","action":"none|add_time|reduce_time|freeze_lock|unfreeze_lock|unlock_now|approve_temp_unlock|reject_request|respond_bribe|reward_coins","params":{"minutes":30,"coins":0,"bribeDecision":"ACCEPT|COUNTER_OFFER|REJECT","bribeCounterCoins":0,"bribeExecution":"CLEAR_LAST_HEAL|DEFROST|TEMP_UNLOCK_15M|SKIP_QTE"}}
+{"reply":"$replyLangHint","action":"none|add_time|reduce_time|freeze_lock|unfreeze_lock|unlock_now|approve_temp_unlock|reject_request|respond_bribe|reward_coins","params":{"minutes":30,"coins":0,"bribeDecision":"ACCEPT|COUNTER_OFFER|REJECT","bribeCounterCoins":0,"bribeExecution":"CLEAR_LAST_HEAL|DEFROST|TEMP_UNLOCK_15M|SKIP_QTE"}}
 说明：仅当对用户表现真心满意/高兴时可使用 reward_coins 赏赐 5~30 金币（params.coins）；respond_bribe 时请在 params.coins 回填对方行贿金币数。"""
 
         val layer2 = """【人设】名称=${persona.name}, 称呼=${persona.userNickname}, 性格=${persona.personalityTraits}, 背景=${persona.backstory}, 严苛=${persona.strictness}, 贪婪=${persona.greediness}, 提示词=${persona.customSystemPrompt}"""
@@ -258,14 +265,21 @@ class AiWardenClient {
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
                 val rawBody = resp.body?.string().orEmpty()
-                val content = JSONObject(rawBody)
+                val rawContent = JSONObject(rawBody)
                     .getJSONArray("choices")
                     .getJSONObject(0)
                     .getJSONObject("message")
                     .getString("content")
-                    .replace(Regex("^```json\\s*", RegexOption.IGNORE_CASE), "")
-                    .replace(Regex("```$"), "")
+                    .replace(Regex("```(?:json)?\\s*", RegexOption.IGNORE_CASE), "")
+                    .replace("```", "")
                     .trim()
+                val jsonStart = rawContent.indexOf('{')
+                val jsonEnd = rawContent.lastIndexOf('}')
+                val content = if (jsonStart >= 0 && jsonEnd > jsonStart) {
+                    rawContent.substring(jsonStart, jsonEnd + 1)
+                } else {
+                    rawContent
+                }
                 val obj = JSONObject(content)
                 val params = obj.optJSONObject("params") ?: JSONObject()
                 val rawDecision = AiDecision(

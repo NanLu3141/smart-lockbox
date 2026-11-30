@@ -52,8 +52,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lockbox.app.ble.RealBleLockController
+import com.lockbox.app.core.AppLanguage
 import com.lockbox.app.core.BossThemePalette
 import com.lockbox.app.core.GameCatalog
+import com.lockbox.app.core.LocalAppLanguage
+import com.lockbox.app.core.tr
 import com.lockbox.app.data.AppStateStore
 import kotlinx.coroutines.delay
 
@@ -61,7 +64,14 @@ enum class MainTab(val label: String, val icon: ImageVector) {
     DASHBOARD("首页", Icons.Default.Home),
     FOCUS("自律", Icons.Default.GridView),
     MARKET("商店", Icons.Default.ShoppingBag),
-    PROFILE("我的", Icons.Default.Person),
+    PROFILE("我的", Icons.Default.Person);
+
+    fun localizedLabel(lang: AppLanguage): String = when (this) {
+        DASHBOARD -> tr(lang, "首页", "首頁", "Home")
+        FOCUS -> tr(lang, "自律", "自律", "Focus")
+        MARKET -> tr(lang, "商店", "商店", "Shop")
+        PROFILE -> tr(lang, "我的", "我的", "Me")
+    }
 }
 
 enum class SubPage {
@@ -77,11 +87,17 @@ fun LockboxApp(store: AppStateStore, ble: RealBleLockController) {
     var previewBossId by remember { mutableStateOf("mob_01") }
 
     val requiredPermissions = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-        } else {
-            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
-        }
+        buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(Manifest.permission.BLUETOOTH_SCAN)
+                add(Manifest.permission.BLUETOOTH_CONNECT)
+            } else {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.toTypedArray()
     }
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -126,7 +142,11 @@ fun LockboxApp(store: AppStateStore, ble: RealBleLockController) {
             onSurfaceVariant = Color(0xFF94A3B8),
         )
     ) {
-        CompositionLocalProvider(LocalContentColor provides Color(0xFFEEF2FA)) {
+        CompositionLocalProvider(
+            LocalContentColor provides Color(0xFFEEF2FA),
+            LocalAppLanguage provides store.appLanguage,
+        ) {
+            val lang = LocalAppLanguage.current
             val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             Box(
                 modifier = Modifier
@@ -144,7 +164,7 @@ fun LockboxApp(store: AppStateStore, ble: RealBleLockController) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = mac?.let { "KS-CB ($it)" } ?: "未连接蓝牙锁盒",
+                        text = mac?.let { "KS-CB ($it)" } ?: tr("未连接蓝牙锁盒", "未連接藍牙鎖盒", "Lockbox Disconnected"),
                         fontSize = 11.sp,
                         color = Color(0xFF8B9BB8),
                     )
@@ -234,14 +254,14 @@ fun LockboxApp(store: AppStateStore, ble: RealBleLockController) {
                                 ) {
                                     Icon(
                                         imageVector = tab.icon,
-                                        contentDescription = tab.label,
+                                        contentDescription = tab.localizedLabel(lang),
                                         tint = if (selected) Color.White else Color(0xFF8B9BB8),
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = tab.label,
+                                    text = tab.localizedLabel(lang),
                                     fontSize = 10.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                                     color = if (selected) theme.accent else Color(0xFF8B9BB8),

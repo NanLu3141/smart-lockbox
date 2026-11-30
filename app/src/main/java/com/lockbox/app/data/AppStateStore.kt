@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -19,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import com.lockbox.app.core.AiChatLog
 import com.lockbox.app.core.AiPersona
 import com.lockbox.app.core.AiWardenRecordTable
+import com.lockbox.app.core.AppLanguage
 import com.lockbox.app.core.BossThemePalette
 import com.lockbox.app.core.ClockAnchor
 import com.lockbox.app.core.DiaryEntry
@@ -27,13 +29,16 @@ import com.lockbox.app.core.GameCatalog
 import com.lockbox.app.core.LockLifecycleState
 import com.lockbox.app.core.LockMode
 import com.lockbox.app.core.LockSession
+import com.lockbox.app.core.MarketItem
 import com.lockbox.app.core.MonotonicClockEngine
 import com.lockbox.app.core.QteItem
+import com.lockbox.app.core.ReleaseVoucher
 import com.lockbox.app.core.RemotePermissions
 import com.lockbox.app.core.ScheduleItem
 import com.lockbox.app.core.UnlockCodeUtil
 import com.lockbox.app.core.WardenMode
 import com.lockbox.app.core.formatMinutesText
+import kotlinx.coroutines.withContext
 import com.lockbox.app.remote.RemoteCommand
 import com.lockbox.app.remote.RemoteControlClient
 import com.lockbox.app.remote.RemotePolicyGuard
@@ -91,6 +96,7 @@ class AppStateStore(
     var dailyFocusCount by mutableIntStateOf(0)
     var dailyTaskCount by mutableIntStateOf(0)
     var dailyBribeCount by mutableIntStateOf(0)
+    var lastDailyResetDate by mutableStateOf("")
     var dailyAiRewardCount by mutableIntStateOf(0)
     var dailyAiRewardCoins by mutableIntStateOf(0)
     var lastAiRewardDate by mutableStateOf("")
@@ -101,6 +107,8 @@ class AppStateStore(
     var xrayUntilMs by mutableStateOf(0L)
     var speed15xUntilMs by mutableStateOf(0L)
     var nowTickMs by mutableStateOf(System.currentTimeMillis())
+    private var pendingDecayMs: Long = 0L
+    private var tempUnlockNotifiedSessionId: String? = null
     val fateHistory = mutableStateListOf<String>()
     val rouletteHistory = mutableStateListOf<String>()
 
@@ -136,6 +144,8 @@ class AppStateStore(
     var aiRecordTable by mutableStateOf(AiWardenRecordTable())
     val aiLongTermMemories = mutableStateListOf<String>()
     var aiOnlineState by mutableStateOf("UNCONFIGURED")
+    var isAiSending by mutableStateOf(false)
+    var appLanguage by mutableStateOf(AppLanguage.ZH_CN)
     var keepAliveEnabled by mutableStateOf(false)
     var shieldNextPenalty by mutableStateOf(false)
 
@@ -155,11 +165,13 @@ class AppStateStore(
         customLockGrad1Hex = encryptedPrefs.getString("custom_lock1_hex", "#2563EB") ?: "#2563EB"
         customLockGrad2Hex = encryptedPrefs.getString("custom_lock2_hex", "#0EA5E9") ?: "#0EA5E9"
         customBgTintHex = encryptedPrefs.getString("custom_bg_hex", "#0D1322") ?: "#0D1322"
+        appLanguage = AppLanguage.fromCode(encryptedPrefs.getString("app_language", AppLanguage.ZH_CN.code))
         val today = todayDateKey()
         schedules[today] = listOf(
             ScheduleItem("sch_1", "完成 1 次防切出专注", 25, false)
         )
         restoreCoreState()
+        ensureDailyCountersReset()
         restoreAiChatLogs()
         restoreLongTermMemories()
         restoreGameHistory()
@@ -172,6 +184,29 @@ class AppStateStore(
         startClockTicker()
     }
 
+    fun saveAppLanguage(lang: AppLanguage) {
+        appLanguage = lang
+        encryptedPrefs.edit().putString("app_language", lang.code).apply()
+        showToast(
+            when (lang) {
+                AppLanguage.ZH_CN -> "已切换为简体中文"
+                AppLanguage.ZH_TW -> "已切換為繁體中文"
+                AppLanguage.EN -> "Switched to English"
+            }
+        )
+    }
+
+    fun ensureDailyCountersReset() {
+        val today = todayDateKey(nowTickMs)
+        if (lastDailyResetDate != today) {
+            lastDailyResetDate = today
+            dailyFocusCount = 0
+            dailyTaskCount = 0
+            dailyBribeCount = 0
+            persistCoreState()
+        }
+    }
+
     private fun startClockTicker() {
         scope.launch {
             var tickCount = 0
@@ -179,16 +214,32 @@ class AppStateStore(
                 delay(1000)
                 tickCount++
                 nowTickMs = System.currentTimeMillis()
+                ensureDailyCountersReset()
                 val s = session ?: continue
+                if (lockState == LockLifecycleState.TEMP_UNLOCKED && s.tempUnlockUntilMs > 0L && nowTickMs >= s.tempUnlockUntilMs) {
+                    if (tempUnlockNotifiedSessionId != s.sessionId) {
+                        tempUnlockNotifiedSessionId = s.sessionId
+                        addAudit("临时放风时间已到，请尽快归队闭锁")
+                        showToast("临时放风时间已到，请归队闭锁！")
+                    }
+                }
                 if (lockState == LockLifecycleState.LOCKED) {
                     val (updated, deltaMs) = MonotonicClockEngine.advance(context, clockAnchor)
                     clockAnchor = updated
                     val isFrozen = s.frozenUntilMs > nowTickMs
-                    if (!isFrozen && deltaMs >= 60_000) {
-                        val baseMins = (deltaMs / 60_000).toInt()
-                        val mins = if (speed15xUntilMs > nowTickMs) ((baseMins * 1.5).toInt()).coerceAtLeast(baseMins + 1) else baseMins
-                        val newHp = (s.bossHpCurrent - mins).coerceAtLeast(0)
-                        session = s.copy(bossHpCurrent = newHp)
+                    if (!isFrozen && deltaMs > 0L) {
+                        pendingDecayMs += deltaMs
+                        if (pendingDecayMs >= 60_000L) {
+                            val baseMins = (pendingDecayMs / 60_000L).toInt()
+                            pendingDecayMs %= 60_000L
+                            val mins = if (speed15xUntilMs > nowTickMs) {
+                                ((baseMins * 1.5).toInt()).coerceAtLeast(baseMins + 1)
+                            } else {
+                                baseMins
+                            }
+                            val newHp = (s.bossHpCurrent - mins).coerceAtLeast(0)
+                            session = s.copy(bossHpCurrent = newHp)
+                        }
                     }
                     val currentBlock = clockAnchor.accumulatedLockedMs / 36_000_000L
                     val latestSession = session ?: s
@@ -305,11 +356,15 @@ class AppStateStore(
                         try { File(oldPath).delete() } catch (_: Exception) { }
                     }
                 }
-                userAvatarPath = outFile.absolutePath
-                encryptedPrefs.edit().putString("user_avatar_path", userAvatarPath).apply()
-                showToast("头像已更新")
+                withContext(Dispatchers.Main) {
+                    userAvatarPath = outFile.absolutePath
+                    encryptedPrefs.edit().putString("user_avatar_path", userAvatarPath).apply()
+                    showToast("头像已更新")
+                }
             } catch (_: Exception) {
-                showToast("头像读取失败")
+                withContext(Dispatchers.Main) {
+                    showToast("头像读取失败")
+                }
             }
         }
     }
@@ -440,6 +495,7 @@ class AppStateStore(
         remotePermissions: RemotePermissions,
         unlockCode16: String,
         fogEnabled: Boolean = false,
+        onSuccess: () -> Unit = {},
     ) {
         scope.launch {
             lockState = LockLifecycleState.VERIFYING_LOCK
@@ -462,6 +518,8 @@ class AppStateStore(
 
             val maxLockMs = if (!isEndless && maxLockHours > 0) maxLockHours * 3600_000L else null
             clockAnchor = ClockAnchor(bootCount = MonotonicClockEngine.currentBootCount(context))
+            pendingDecayMs = 0L
+            tempUnlockNotifiedSessionId = null
 
             val roomId = if (wardenMode == WardenMode.REMOTE) UnlockCodeUtil.generateRandomSeed4() + UnlockCodeUtil.generateRandomSeed4() else null
             val token = if (wardenMode == WardenMode.REMOTE) UnlockCodeUtil.generateRandomSeed4() + UnlockCodeUtil.generateRandomSeed4() + UnlockCodeUtil.generateRandomSeed4() else null
@@ -469,7 +527,7 @@ class AppStateStore(
             session = LockSession(
                 sessionId = "SES_${System.currentTimeMillis()}",
                 mode = mode,
-                floor = if (isEndless) 1 else null,
+                floor = if (isEndless || mode == LockMode.TOWER) 1 else null,
                 wasRandomBoss = wasRandom,
                 bossId = boss.id,
                 bossName = boss.name,
@@ -493,20 +551,29 @@ class AppStateStore(
             persistCoreState()
             addAudit("BLE 闭锁成功！模式=${wardenMode.label}, Boss=${boss.name}")
             showToast("已正式上锁")
+            onSuccess()
         }
     }
 
-    fun executeUnlock(reason: String, inputCode: String = "") {
+    fun executeUnlock(
+        reason: String,
+        inputCode: String = "",
+        tempMinutes: Int = 15,
+        onBleFailure: () -> Unit = {},
+    ) {
         if (reason == "ORPHAN_RECOVERY" && !UnlockCodeUtil.verify(ble.connectedMac.value, inputCode)) {
             showToast("16 位解锁码校验失败")
+            onBleFailure()
             return
         }
         if (reason == "LOW_BATTERY" && (ble.batteryLevel.value ?: 100) >= 15) {
             showToast("当前电量 >= 15%，未满足低电维护条件")
+            onBleFailure()
             return
         }
         if (reason == "NORMAL" && lockState != LockLifecycleState.UNLOCKABLE) {
             showToast("当前尚未满足通关条件")
+            onBleFailure()
             return
         }
 
@@ -514,12 +581,17 @@ class AppStateStore(
             val res = ble.sendUnlock()
             if (res.isFailure) {
                 showToast("BLE 开锁失败：${res.exceptionOrNull()?.message}")
+                onBleFailure()
                 return@launch
             }
             if (reason == "LOW_BATTERY" || reason == "TEMP_BREAK") {
+                val mins = tempMinutes.coerceAtLeast(1)
+                session = session?.copy(tempUnlockUntilMs = System.currentTimeMillis() + mins * 60_000L)
+                tempUnlockNotifiedSessionId = null
                 lockState = LockLifecycleState.TEMP_UNLOCKED
-                addAudit("已开启临时放风")
-                showToast("临时放风已开启")
+                persistCoreState()
+                addAudit("已开启临时放风 (${mins} 分钟)")
+                showToast("临时放风已开启 (${mins}m)")
             } else {
                 val honorBonus = coins / 50
                 honorPoints += honorBonus
@@ -527,6 +599,7 @@ class AppStateStore(
                 lockState = LockLifecycleState.SETTLED
                 session = null
                 loanActive = false
+                pendingDecayMs = 0L
                 aiRecordTable = AiWardenRecordTable()
                 for (i in diaryEntries.indices) {
                     diaryEntries[i] = diaryEntries[i].copy(sealed = false)
@@ -542,7 +615,10 @@ class AppStateStore(
         scope.launch {
             val res = ble.sendLock()
             if (res.isSuccess) {
+                session = session?.copy(tempUnlockUntilMs = 0L)
+                tempUnlockNotifiedSessionId = null
                 lockState = LockLifecycleState.LOCKED
+                persistCoreState()
                 addAudit("归队闭锁成功")
                 showToast("已归队上锁")
             } else {
@@ -553,7 +629,9 @@ class AppStateStore(
 
     private fun handleBossDefeated() {
         val s = session ?: return
+        val tpl = GameCatalog.findEnemy(s.bossId)
         if (s.mode == LockMode.ENDLESS) {
+            honorPoints += tpl.rewardHonor
             freeShards += 150
             coins += 200
             val nextBoss = GameCatalog.bosses.random()
@@ -568,13 +646,71 @@ class AppStateStore(
                 bossHpMax = nextHp,
                 bossHpCurrent = nextHp,
                 totalBossRegenHp = 0,
+                lastBossRegenHp = 0,
+                bossRewardClaimed = false,
             )
-            addAudit("无尽突破下一层！+150 自由碎片")
-        } else if (loanActive) {
-            addAudit("请先还清高利贷再解锁")
+            addAudit("无尽突破下一层！+${tpl.rewardHonor} 荣誉 / +150 碎片")
+            persistCoreState()
+        } else if (s.mode == LockMode.TOWER) {
+            if (!s.bossRewardClaimed) {
+                honorPoints += tpl.rewardHonor
+                freeShards += tpl.rewardFreeShards
+                if (tpl.titleReward.isNotBlank() && equippedTitle.isBlank()) {
+                    equippedTitle = tpl.titleReward
+                }
+            }
+            val currentFloor = s.floor ?: 1
+            val currentIdx = GameCatalog.bosses.indexOfFirst { it.id == s.bossId }
+            val nextBoss = if (currentIdx >= 0 && currentIdx + 1 < GameCatalog.bosses.size && currentFloor < GameCatalog.bosses.size) {
+                GameCatalog.bosses[currentIdx + 1]
+            } else null
+            if (nextBoss != null) {
+                val nextHp = (s.bossHpMax * 1.15).toInt().coerceAtLeast(nextBoss.refHp.coerceAtMost(144_000))
+                session = s.copy(
+                    floor = currentFloor + 1,
+                    bossId = nextBoss.id,
+                    bossName = nextBoss.name,
+                    bossWeakness = nextBoss.weakness,
+                    bossWeaknessType = nextBoss.weaknessType,
+                    bossWeaknessBonus = nextBoss.weaknessBonus,
+                    bossHpMax = nextHp,
+                    bossHpCurrent = nextHp,
+                    totalBossRegenHp = 0,
+                    lastBossRegenHp = 0,
+                    bossRewardClaimed = false,
+                )
+                addAudit("爬塔第 $currentFloor 层通关！晋级挑战 ${nextBoss.name}")
+                showToast("爬塔晋级第 ${currentFloor + 1} 层！")
+                persistCoreState()
+            } else {
+                session = s.copy(bossRewardClaimed = true)
+                if (loanActive) {
+                    addAudit("爬塔已通关，请先还清高利贷 (450币) 再解锁")
+                    showToast("请先还清高利贷 (450币) 再解锁")
+                } else {
+                    lockState = LockLifecycleState.UNLOCKABLE
+                    addAudit("爬塔全层通关，可点击开锁")
+                    showToast("爬塔通关！可开锁")
+                }
+                persistCoreState()
+            }
         } else {
-            lockState = LockLifecycleState.UNLOCKABLE
-            addAudit("Boss 已击败，可点击开锁")
+            if (!s.bossRewardClaimed) {
+                honorPoints += tpl.rewardHonor
+                freeShards += tpl.rewardFreeShards
+                if (tpl.titleReward.isNotBlank() && equippedTitle.isBlank()) {
+                    equippedTitle = tpl.titleReward
+                }
+                session = s.copy(bossRewardClaimed = true)
+            }
+            if (loanActive) {
+                addAudit("Boss 已击败，请先还清高利贷 (450币) 再解锁")
+                showToast("请先还清高利贷 (450币) 再解锁")
+            } else {
+                lockState = LockLifecycleState.UNLOCKABLE
+                addAudit("Boss 已击败，+${tpl.rewardHonor} 荣誉点，可点击开锁")
+            }
+            persistCoreState()
         }
     }
 
@@ -598,6 +734,8 @@ class AppStateStore(
     }
 
     fun isFrozenActive(): Boolean = (session?.frozenUntilMs ?: 0L) > nowTickMs
+
+    fun isEarPlugActive(): Boolean = (session?.earPlugUntilMs ?: 0L) > nowTickMs
 
     fun isXrayActive(): Boolean = xrayUntilMs > nowTickMs
 
@@ -701,52 +839,80 @@ class AppStateStore(
     }
 
     fun sendToAi(message: String, bribeCoins: Int? = null, bribeGoal: String? = null, bribePlea: String? = null) {
+        if (isAiSending) {
+            showToast("AI 正在思考回复，请稍候")
+            return
+        }
+        ensureDailyCountersReset()
         val detectedBribe = if (bribeCoins == null) {
-            val intentRegex = Regex("(贿赂|行贿|上交|给你|孝敬|打赏|红包|进贡)")
-            val amountRegex = Regex("(\\d{1,5})\\s*(?:个)?(?:金币|币)")
+            val intentRegex = Regex("(贿赂|賄賂|行贿|行賄|上交|给你|給你|孝敬|打赏|打賞|红包|紅包|进贡|進貢|bribe|pay|offer|tip|gift)", RegexOption.IGNORE_CASE)
+            val amountRegex1 = Regex("(\\d{1,5})\\s*(?:个|個|枚)?\\s*(?:金币|金幣|币|幣|coins?|gold)", RegexOption.IGNORE_CASE)
+            val amountRegex2 = Regex("(?:贿赂|賄賂|行贿|行賄|上交|给你|給你|孝敬|打赏|打賞|红包|紅包|进贡|進貢|bribe|pay|offer|tip|gift)\\D{0,6}(\\d{1,5})", RegexOption.IGNORE_CASE)
             if (intentRegex.containsMatchIn(message)) {
-                amountRegex.find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 }
+                (amountRegex1.find(message)?.groupValues?.getOrNull(1)
+                    ?: amountRegex2.find(message)?.groupValues?.getOrNull(1))
+                    ?.toIntOrNull()?.takeIf { it > 0 }
             } else null
         } else null
         val effectiveBribe = bribeCoins ?: detectedBribe
-        if (effectiveBribe != null && effectiveBribe > coins) {
-            showToast("金币不足（当前 $coins 币），无法行贿 $effectiveBribe 币")
-            return
+        if (effectiveBribe != null) {
+            if (dailyBribeCount >= 2) {
+                showToast("今日贿赂次数已达上限 (2/2)")
+                return
+            }
+            if (effectiveBribe > coins) {
+                showToast("金币不足（当前 $coins 币），无法行贿 $effectiveBribe 币")
+                return
+            }
         }
+        val inferredGoal = bribeGoal ?: if (effectiveBribe != null) {
+            when {
+                message.contains("解冻") || message.contains("解凍") || message.contains("defrost", true) -> "强制解冻"
+                message.contains("放风") || message.contains("放風") || message.contains("break", true) -> "临时放风 15 分钟"
+                message.contains("回血") || message.contains("heal", true) -> "清除最近一次回血"
+                else -> "对话行贿"
+            }
+        } else null
         val userText = if (bribeCoins != null) "[上交 $bribeCoins 金币] 诉求：$bribeGoal | $bribePlea" else message
         val historySnapshot = aiLogs.toList()
-        val unlockKeywords = listOf("开锁", "解锁", "放风", "放我", "打开", "放出去", "解开", "提前结束")
-        if (unlockKeywords.any { userText.contains(it) }) {
+        val unlockKeywords = listOf("开锁", "開鎖", "解锁", "解鎖", "放风", "放風", "放我", "打开", "打開", "放出去", "解开", "解開", "提前结束", "unlock")
+        if (unlockKeywords.any { userText.contains(it, ignoreCase = true) }) {
             aiRecordTable = aiRecordTable.copy(unlockRequestCount = aiRecordTable.unlockRequestCount + 1)
         }
         appendAiLog(AiChatLog(isUser = true, text = userText, sourceTag = "已发送", timeText = nowTime()))
 
+        isAiSending = true
         scope.launch {
-            val dec = aiClient.requestDecision(
-                baseUrl = apiBaseUrl,
-                model = apiModel,
-                apiKey = apiKey,
-                persona = activePersona(),
-                userName = userName,
-                lockStateName = lockState.name,
-                session = session,
-                coins = coins,
-                dailyBribeCount = dailyBribeCount,
-                userMessage = message,
-                bribeCoins = effectiveBribe,
-                bribeGoal = bribeGoal ?: if (detectedBribe != null) "对话行贿" else null,
-                bribePlea = bribePlea ?: if (detectedBribe != null) message else null,
-                history = historySnapshot,
-                recordTable = aiRecordTable,
-                longTermMemories = aiLongTermMemories.toList(),
-            )
-            val cleanTag = if (dec.sourceTag == "LIVE_API") "在线" else "离线"
-            appendAiLog(AiChatLog(isUser = false, text = dec.reply, sourceTag = cleanTag, timeText = nowTime()))
-            aiOnlineState = if (dec.sourceTag == "LIVE_API") "ONLINE" else "OFFLINE"
-            if (dec.intercepted && !dec.interceptReason.isNullOrBlank()) {
-                appendAiLog(AiChatLog(isUser = false, text = "系统风控：${dec.interceptReason}", sourceTag = "EVENT", timeText = nowTime()))
+            try {
+                val dec = aiClient.requestDecision(
+                    baseUrl = apiBaseUrl,
+                    model = apiModel,
+                    apiKey = apiKey,
+                    persona = activePersona(),
+                    userName = userName,
+                    lockStateName = lockState.name,
+                    session = session,
+                    coins = coins,
+                    dailyBribeCount = dailyBribeCount,
+                    userMessage = message,
+                    bribeCoins = effectiveBribe,
+                    bribeGoal = inferredGoal,
+                    bribePlea = bribePlea ?: if (detectedBribe != null) message else null,
+                    history = historySnapshot,
+                    recordTable = aiRecordTable,
+                    longTermMemories = aiLongTermMemories.toList(),
+                    appLanguage = appLanguage,
+                )
+                val cleanTag = if (dec.sourceTag == "LIVE_API") "在线" else "离线"
+                appendAiLog(AiChatLog(isUser = false, text = dec.reply, sourceTag = cleanTag, timeText = nowTime()))
+                aiOnlineState = if (dec.sourceTag == "LIVE_API") "ONLINE" else "OFFLINE"
+                if (dec.intercepted && !dec.interceptReason.isNullOrBlank()) {
+                    appendAiLog(AiChatLog(isUser = false, text = "系统风控：${dec.interceptReason}", sourceTag = "EVENT", timeText = nowTime()))
+                }
+                applyAiDecision(dec, effectiveBribe ?: 0)
+            } finally {
+                isAiSending = false
             }
-            applyAiDecision(dec, effectiveBribe ?: 0)
         }
     }
 
@@ -842,6 +1008,10 @@ class AppStateStore(
         val s = session ?: return
         when (dec.action) {
             "add_time" -> {
+                if (dec.minutes <= 0) {
+                    appendAiLog(AiChatLog(isUser = false, text = "系统风控：加时已达本局上限，本次加时被拦截", sourceTag = "EVENT", timeText = nowTime()))
+                    return
+                }
                 val hp = ((dec.minutes / 60.0) * 200).toInt().coerceAtLeast(1)
                 session = s.copy(
                     bossHpCurrent = s.bossHpCurrent + hp,
@@ -853,6 +1023,7 @@ class AppStateStore(
                     addTimeCount = aiRecordTable.addTimeCount + 1,
                     addTimeTotalMinutes = aiRecordTable.addTimeTotalMinutes + dec.minutes,
                 )
+                persistCoreState()
                 appendAiLog(AiChatLog(isUser = false, text = "$wardenName 为你加时了 ${dec.minutes} 分钟（Boss +$hp HP）", sourceTag = "EVENT", timeText = nowTime()))
                 addAudit("AI 监管加时 ${dec.minutes} 分钟 (+$hp HP)")
                 showToast("AI 监管已加时 ${dec.minutes} 分钟")
@@ -895,6 +1066,10 @@ class AppStateStore(
                 appendAiLog(AiChatLog(isUser = false, text = "$wardenName 驳回了你的申请", sourceTag = "EVENT", timeText = nowTime()))
             }
             "respond_bribe" -> {
+                if (dailyBribeCount >= 2) {
+                    appendAiLog(AiChatLog(isUser = false, text = "系统风控：今日贿赂次数已达上限 (2/2)", sourceTag = "EVENT", timeText = nowTime()))
+                    return
+                }
                 val offer = (if (bribeCoins > 0) bribeCoins else dec.coins).coerceAtLeast(0)
                 if (dec.bribeDecision == "ACCEPT") {
                     if (offer <= 0 || coins < offer) {
@@ -907,6 +1082,29 @@ class AppStateStore(
                         when (dec.bribeExecution) {
                             "TEMP_UNLOCK_15M" -> executeUnlock("TEMP_BREAK")
                             "DEFROST" -> clearFreeze()
+                            "CLEAR_LAST_HEAL" -> {
+                                val latest = session
+                                if (latest != null && latest.lastBossRegenHp > 0) {
+                                    val cleared = latest.lastBossRegenHp
+                                    val newHp = (latest.bossHpCurrent - cleared).coerceAtLeast(0)
+                                    session = latest.copy(
+                                        bossHpCurrent = newHp,
+                                        totalBossRegenHp = (latest.totalBossRegenHp - cleared).coerceAtLeast(0),
+                                        lastBossRegenHp = 0,
+                                    )
+                                    addAudit("贿赂生效：已清除最近一次 Boss 回血 (-$cleared HP)")
+                                    if (newHp == 0) handleBossDefeated()
+                                    persistCoreState()
+                                }
+                            }
+                            "SKIP_QTE" -> {
+                                val latest = session
+                                if (latest != null) {
+                                    session = latest.copy(earPlugUntilMs = System.currentTimeMillis() + 6 * 3600_000L)
+                                    addAudit("贿赂生效：6 小时内免除突击点名")
+                                    persistCoreState()
+                                }
+                            }
                         }
                     }
                 } else if (dec.bribeDecision == "REJECT") {
@@ -936,9 +1134,153 @@ class AppStateStore(
         session = s.copy(
             bossHpCurrent = (s.bossHpCurrent + allowed).coerceAtMost(s.bossHpMax),
             totalBossRegenHp = s.totalBossRegenHp + allowed,
+            lastBossRegenHp = allowed,
         )
         addAudit("$reason：Boss 回血 +$allowed HP")
         persistCoreState()
+    }
+
+    fun borrowLoan() {
+        val s = session
+        if (lockState != LockLifecycleState.LOCKED || s == null) {
+            showToast("仅可在锁局进行中借取高利贷")
+            return
+        }
+        if (loanActive) {
+            showToast("已有未还高利贷")
+            return
+        }
+        if (s.mode != LockMode.ENDLESS && s.bossHpCurrent < 24 * 200) {
+            showToast("预计剩余时长不足 24h，禁止借取黑市高利贷")
+            return
+        }
+        loanActive = true
+        coins += 300
+        addAudit("借取黑市高利贷：+300 金币（需偿还 450 金币）")
+        persistCoreState()
+        showToast("已借出 300 金币（需还 450 币方可通关）")
+    }
+
+    fun repayLoan() {
+        if (!loanActive) {
+            showToast("当前无未还高利贷")
+            return
+        }
+        if (coins < 450) {
+            showToast("金币不足 450（当前 $coins 币），无法还款")
+            return
+        }
+        coins -= 450
+        loanActive = false
+        addAudit("已偿还黑市高利贷 (-450 金币)")
+        showToast("高利贷已还清！")
+        val s = session
+        if (s != null && s.bossHpCurrent == 0) {
+            handleBossDefeated()
+        } else {
+            persistCoreState()
+        }
+    }
+
+    fun triggerMasochistContract() {
+        val s = session
+        if (lockState != LockLifecycleState.LOCKED || s == null) {
+            showToast("仅可在锁局进行中使用苦肉计契约")
+            return
+        }
+        applyBossRegen(400, "苦肉计契约")
+        coins += 350
+        addAudit("苦肉计契约生效：+350 金币")
+        persistCoreState()
+        showToast("苦肉计契约：Boss 回血 400 HP，获得 +350 金币")
+    }
+
+    fun purchaseMarketItem(item: MarketItem) {
+        when (item.id) {
+            "mkt_loan" -> borrowLoan()
+            "mkt_masochist" -> triggerMasochistContract()
+            "sup_xray" -> {
+                val s = session
+                if (lockState != LockLifecycleState.LOCKED || s == null || !s.fogEnabled) {
+                    showToast("仅可在迷雾锁局进行中使用透视卡")
+                    return
+                }
+                if (coins < item.basePrice) {
+                    showToast("金币不足")
+                    return
+                }
+                coins -= item.basePrice
+                activateXray5s()
+                persistCoreState()
+            }
+            "sup_defrost" -> {
+                if (lockState != LockLifecycleState.LOCKED || !isFrozenActive()) {
+                    showToast("当前未处于冰冻状态，无需购买解冻剂")
+                    return
+                }
+                if (coins < item.basePrice) {
+                    showToast("金币不足")
+                    return
+                }
+                coins -= item.basePrice
+                clearFreeze()
+                persistCoreState()
+            }
+            "sup_break" -> {
+                if (lockState != LockLifecycleState.LOCKED || session == null) {
+                    showToast("仅可在锁局锁定中使用临时放风券")
+                    return
+                }
+                if (coins < item.basePrice) {
+                    showToast("金币不足")
+                    return
+                }
+                coins -= item.basePrice
+                persistCoreState()
+                executeUnlock("TEMP_BREAK", tempMinutes = 15) {
+                    coins += item.basePrice
+                    persistCoreState()
+                }
+            }
+            "mkt_adrenaline" -> {
+                if (coins < item.basePrice) {
+                    showToast("金币不足")
+                    return
+                }
+                coins -= item.basePrice
+                adrenalineUntilMs = System.currentTimeMillis() + 6 * 3600_000L
+                adrenalineExtraEarned = 0
+                persistCoreState()
+                showToast("已购买 ${item.name}")
+            }
+            else -> {
+                if (coins < item.basePrice) {
+                    showToast("金币不足")
+                    return
+                }
+                coins -= item.basePrice
+                inventory[item.name] = (inventory[item.name] ?: 0) + 1
+                persistCoreState()
+                showToast("已购买 ${item.name}")
+            }
+        }
+    }
+
+    fun redeemEndlessVoucher(v: ReleaseVoucher) {
+        if (lockState != LockLifecycleState.LOCKED || session?.mode != LockMode.ENDLESS) {
+            showToast("仅可在无尽锁局锁定中兑换释放券")
+            return
+        }
+        if (freeShards < v.costShards) {
+            showToast("自由碎片不足")
+            return
+        }
+        freeShards -= v.costShards
+        persistCoreState()
+        executeUnlock("TEMP_BREAK", tempMinutes = v.hours * 60) {
+            freeShards += v.costShards
+            persistCoreState()
+        }
     }
 
     fun updateKeepAlive(enabled: Boolean) {
@@ -958,12 +1300,24 @@ class AppStateStore(
             showToast("背包中没有该道具")
             return
         }
+        val s = session
+        if (lockState != LockLifecycleState.LOCKED || s == null) {
+            showToast("仅可在锁局锁定中使用道具")
+            return
+        }
+        if (itemName == "时间削减券" && s.bossId == "boss_09") {
+            showToast("终焉古龙龙威生效中：禁用直接减时道具")
+            return
+        }
         val remaining = count - 1
         if (remaining <= 0) inventory.remove(itemName) else inventory[itemName] = remaining
         when (itemName) {
             "5 秒透视卡" -> activateXray5s()
             "强制解冻剂" -> clearFreeze()
-            "临时放风券" -> executeUnlock("TEMP_BREAK")
+            "临时放风券" -> executeUnlock("TEMP_BREAK", tempMinutes = 15) {
+                inventory[itemName] = (inventory[itemName] ?: 0) + 1
+                persistCoreState()
+            }
             "时间削减券" -> {
                 dealDamage(200, "ITEM", "使用时间削减券")
                 showToast("已使用时间削减券：造成 200 HP 伤害")
@@ -979,8 +1333,13 @@ class AppStateStore(
                 showToast("特批请假条生效：SAN +15")
             }
             "免打扰耳塞" -> {
+                session = s.copy(earPlugUntilMs = System.currentTimeMillis() + 6 * 3600_000L)
                 addAudit("使用免打扰耳塞：未来 6 小时屏蔽突击点名")
                 showToast("免打扰耳塞已生效（6小时）")
+            }
+            "苦肉计契约" -> {
+                triggerMasochistContract()
+                return
             }
             else -> showToast("已使用 $itemName")
         }
@@ -1002,6 +1361,15 @@ class AppStateStore(
                 put("keepAliveEnabled", keepAliveEnabled)
                 put("focusMinutesSetting", focusMinutesSetting)
                 put("strictAntiSwitch", strictAntiSwitch)
+                put("dailyFocusCount", dailyFocusCount)
+                put("dailyTaskCount", dailyTaskCount)
+                put("dailyBribeCount", dailyBribeCount)
+                put("lastDailyResetDate", lastDailyResetDate)
+                put("comboMultiplier", comboMultiplier)
+                put("adrenalineUntilMs", adrenalineUntilMs)
+                put("adrenalineExtraEarned", adrenalineExtraEarned)
+                put("speed15xUntilMs", speed15xUntilMs)
+                put("pendingDecayMs", pendingDecayMs)
                 put("dailyAiRewardCount", dailyAiRewardCount)
                 put("dailyAiRewardCoins", dailyAiRewardCoins)
                 put("lastAiRewardDate", lastAiRewardDate)
@@ -1098,9 +1466,19 @@ class AppStateStore(
                         put("wardenMode", s.wardenMode.name)
                         if (s.remoteRoomId != null) put("remoteRoomId", s.remoteRoomId)
                         if (s.remoteControlToken != null) put("remoteControlToken", s.remoteControlToken)
+                        put("remotePermissions", JSONObject().apply {
+                            put("allowTimeAdjust", s.remotePermissions.allowTimeAdjust)
+                            put("allowFreeze", s.remotePermissions.allowFreeze)
+                            put("allowUnlock", s.remotePermissions.allowUnlock)
+                            put("dailyMaxAddMinutes", s.remotePermissions.dailyMaxAddMinutes)
+                        })
                         put("recoveryHint", s.recoveryHint)
+                        put("tempUnlockUntilMs", s.tempUnlockUntilMs)
                         put("fogEnabled", s.fogEnabled)
                         put("lastIdleCoinBlock", s.lastIdleCoinBlock)
+                        put("lastBossRegenHp", s.lastBossRegenHp)
+                        put("earPlugUntilMs", s.earPlugUntilMs)
+                        put("bossRewardClaimed", s.bossRewardClaimed)
                     })
                 }
             }
@@ -1140,6 +1518,15 @@ class AppStateStore(
             keepAliveEnabled = root.optBoolean("keepAliveEnabled", false)
             focusMinutesSetting = root.optInt("focusMinutesSetting", 25)
             strictAntiSwitch = root.optBoolean("strictAntiSwitch", true)
+            dailyFocusCount = root.optInt("dailyFocusCount", 0)
+            dailyTaskCount = root.optInt("dailyTaskCount", 0)
+            dailyBribeCount = root.optInt("dailyBribeCount", 0)
+            lastDailyResetDate = root.optString("lastDailyResetDate", "")
+            comboMultiplier = root.optDouble("comboMultiplier", 1.0)
+            adrenalineUntilMs = root.optLong("adrenalineUntilMs", 0L)
+            adrenalineExtraEarned = root.optInt("adrenalineExtraEarned", 0)
+            speed15xUntilMs = root.optLong("speed15xUntilMs", 0L)
+            pendingDecayMs = root.optLong("pendingDecayMs", 0L)
             dailyAiRewardCount = root.optInt("dailyAiRewardCount", 0)
             dailyAiRewardCoins = root.optInt("dailyAiRewardCoins", 0)
             lastAiRewardDate = root.optString("lastAiRewardDate", "")
@@ -1213,7 +1600,7 @@ class AppStateStore(
             root.optJSONObject("clockAnchor")?.let { ca ->
                 clockAnchor = ClockAnchor(
                     bootCount = ca.optInt("bootCount", 1),
-                    lastElapsedRealtimeMs = ca.optLong("lastElapsedRealtimeMs", System.currentTimeMillis()),
+                    lastElapsedRealtimeMs = ca.optLong("lastElapsedRealtimeMs", SystemClock.elapsedRealtime()),
                     lastWallClockMs = ca.optLong("lastWallClockMs", System.currentTimeMillis()),
                     accumulatedLockedMs = ca.optLong("accumulatedLockedMs", 0L),
                 )
@@ -1245,6 +1632,15 @@ class AppStateStore(
                 }
             }
             root.optJSONObject("session")?.let { so ->
+                val permsObj = so.optJSONObject("remotePermissions")
+                val perms = if (permsObj != null) {
+                    RemotePermissions(
+                        allowTimeAdjust = permsObj.optBoolean("allowTimeAdjust", true),
+                        allowFreeze = permsObj.optBoolean("allowFreeze", true),
+                        allowUnlock = permsObj.optBoolean("allowUnlock", true),
+                        dailyMaxAddMinutes = permsObj.optInt("dailyMaxAddMinutes", 240),
+                    )
+                } else RemotePermissions()
                 session = LockSession(
                     sessionId = so.getString("sessionId"),
                     mode = LockMode.valueOf(so.optString("mode", LockMode.SOLO.name)),
@@ -1266,9 +1662,14 @@ class AppStateStore(
                     wardenMode = WardenMode.valueOf(so.optString("wardenMode", WardenMode.SYSTEM.name)),
                     remoteRoomId = if (so.has("remoteRoomId")) so.getString("remoteRoomId") else null,
                     remoteControlToken = if (so.has("remoteControlToken")) so.getString("remoteControlToken") else null,
+                    remotePermissions = perms,
                     recoveryHint = so.optString("recoveryHint", "****"),
+                    tempUnlockUntilMs = so.optLong("tempUnlockUntilMs", 0L),
                     fogEnabled = so.optBoolean("fogEnabled", false),
                     lastIdleCoinBlock = so.optLong("lastIdleCoinBlock", 0L),
+                    lastBossRegenHp = so.optInt("lastBossRegenHp", 0),
+                    earPlugUntilMs = so.optLong("earPlugUntilMs", 0L),
+                    bossRewardClaimed = so.optBoolean("bossRewardClaimed", false),
                 )
             }
         } catch (_: Exception) {
@@ -1448,6 +1849,7 @@ class AppStateStore(
         toastMessage = msg
     }
 
-    fun todayDateKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+    fun todayDateKey(ms: Long = System.currentTimeMillis()): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(ms))
     private fun nowTime(): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
 }

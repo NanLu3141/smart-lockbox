@@ -179,6 +179,9 @@ data class LockSession(
     val tempUnlockUntilMs: Long = 0L,
     val fogEnabled: Boolean = false,
     val lastIdleCoinBlock: Long = 0L,
+    val lastBossRegenHp: Int = 0,
+    val earPlugUntilMs: Long = 0L,
+    val bossRewardClaimed: Boolean = false,
 )
 
 data class KaoyanWord(

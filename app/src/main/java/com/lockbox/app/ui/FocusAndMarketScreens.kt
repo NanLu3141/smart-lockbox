@@ -75,6 +75,7 @@ import com.lockbox.app.core.KaoyanWordBank
 import com.lockbox.app.core.GameCatalog
 import com.lockbox.app.core.LockLifecycleState
 import com.lockbox.app.core.LockMode
+import com.lockbox.app.core.tr
 import com.lockbox.app.data.AppStateStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -88,7 +89,7 @@ fun FocusTabScreen(store: AppStateStore, onOpenSub: (SubPage) -> Unit) {
             .padding(horizontal = 16.dp)
             .padding(bottom = 96.dp),
     ) {
-        Text("自律与探索", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+        Text(tr("自律与探索", "自律與探索", "Focus & Explore"), fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
         Spacer(Modifier.height(10.dp))
 
         // 顶部状态总览卡片：连击倍率、SAN 理智值、今日进度
@@ -101,20 +102,20 @@ fun FocusTabScreen(store: AppStateStore, onOpenSub: (SubPage) -> Unit) {
                 modifier = Modifier.padding(14.dp),
                 horizontalArrangement = Arrangement.SpaceAround,
             ) {
-                StatPill("连击倍率", "${"%.2f".format(store.comboMultiplier)}x", Color(0xFF2DD4BF))
-                StatPill("理智 SAN", "${store.san}/100", if (store.san < 30) Color(0xFFF87171) else Color(0xFF38BDF8))
-                StatPill("专注/日常", "${store.dailyFocusCount}/6 · ${store.dailyTaskCount}/3", Color(0xFFFBBF24))
+                StatPill(tr("连击倍率", "連擊倍率", "Combo"), "${"%.2f".format(store.comboMultiplier)}x", Color(0xFF2DD4BF))
+                StatPill(tr("理智 SAN", "理智 SAN", "SAN"), "${store.san}/100", if (store.san < 30) Color(0xFFF87171) else Color(0xFF38BDF8))
+                StatPill(tr("专注/日常", "專注/日常", "Focus/Daily"), "${store.dailyFocusCount}/6 · ${store.dailyTaskCount}/3", Color(0xFFFBBF24))
             }
         }
 
         Spacer(Modifier.height(12.dp))
-        FocusBanner("防切出专注中心", "设定 ${store.focusMinutesSetting} 分钟，切出后台即判败", Icons.Default.Timer, Color(0xFFF43F5E)) { onOpenSub(SubPage.FOCUS_TIMER) }
-        FocusBanner("每日命运牌库", "3D 翻牌动画 · 50% 正面 · 纯独立随机", Icons.Default.Psychology, Color(0xFFA855F7)) { onOpenSub(SubPage.FATE_DRAW) }
-        FocusBanner("日常习惯与日程核验", "复盘与算术检查节点核验", Icons.Default.CheckCircle, Color(0xFF10B981)) { onOpenSub(SubPage.DAILY_CHECK) }
-        FocusBanner("贪婪轮盘（6 发弹巢）", "50 币入场 · 连押倍率翻倍或见好就收", Icons.Default.Casino, Color(0xFFF59E0B)) { onOpenSub(SubPage.ROULETTE) }
-        FocusBanner("60 秒限时拆弹", "3 关快速校验 · 成功伤血 +40 币", Icons.Default.Warning, Color(0xFFEF4444)) { onOpenSub(SubPage.BOMB_DEFUSE) }
-        FocusBanner("加密时间胶囊日记", "锁定期间封存感悟，开盒瞬间一次性解封", Icons.Default.EditNote, Color(0xFF38BDF8)) { onOpenSub(SubPage.TIME_CAPSULE) }
-        FocusBanner("自定义 QTE 核验", "题库共 ${store.qteBank.size} 题 · 60 秒限时作答", Icons.Default.Bolt, Color(0xFFEC4899)) { onOpenSub(SubPage.QTE_CHECK) }
+        FocusBanner(tr("防切出专注中心", "防切出專注中心", "Anti-Switch Focus"), tr("设定 ${store.focusMinutesSetting} 分钟，切出后台即判败", "設定 ${store.focusMinutesSetting} 分鐘，切出背景即判敗", "${store.focusMinutesSetting}m timer · fails if you leave app"), Icons.Default.Timer, Color(0xFFF43F5E)) { onOpenSub(SubPage.FOCUS_TIMER) }
+        FocusBanner(tr("每日命运牌库", "每日命運牌庫", "Fate Card Deck"), tr("3D 翻牌动画 · 50% 正面 · 纯独立随机", "3D 翻牌動畫 · 50% 正面 · 純獨立隨機", "3D flip · 50% positive · independent RNG"), Icons.Default.Psychology, Color(0xFFA855F7)) { onOpenSub(SubPage.FATE_DRAW) }
+        FocusBanner(tr("日常习惯与日程核验", "日常習慣與日程核驗", "Daily Habits & Tasks"), tr("复盘与算术检查节点核验", "覆盤與算術檢查節點核驗", "Reflection & arithmetic check-in"), Icons.Default.CheckCircle, Color(0xFF10B981)) { onOpenSub(SubPage.DAILY_CHECK) }
+        FocusBanner(tr("贪婪轮盘（6 发弹巢）", "貪婪輪盤（6 發彈巢）", "Greed Roulette (6-Chamber)"), tr("50 币入场 · 连押倍率翻倍或见好就收", "50 幣入場 · 連押倍率翻倍或見好就收", "50 coins entry · double or cash out"), Icons.Default.Casino, Color(0xFFF59E0B)) { onOpenSub(SubPage.ROULETTE) }
+        FocusBanner(tr("60 秒限时拆弹", "60 秒限時拆彈", "60s Bomb Defusal"), tr("10 题快速校验 · 成功伤血 +80 币", "10 題快速校驗 · 成功傷血 +80 幣", "10 questions in 60s · 500 DMG + 80 coins"), Icons.Default.Warning, Color(0xFFEF4444)) { onOpenSub(SubPage.BOMB_DEFUSE) }
+        FocusBanner(tr("加密时间胶囊日记", "加密時間膠囊日記", "Time Capsule Diary"), tr("锁定期间封存感悟，开盒瞬间一次性解封", "鎖定期間封存感悟，開盒瞬間一次性解封", "Sealed while locked, unlocked on release"), Icons.Default.EditNote, Color(0xFF38BDF8)) { onOpenSub(SubPage.TIME_CAPSULE) }
+        FocusBanner(tr("自定义 QTE 核验", "自訂 QTE 核驗", "Custom QTE Check"), tr("题库共 ${store.qteBank.size} 题 · 60 秒限时作答", "題庫共 ${store.qteBank.size} 題 · 60 秒限時作答", "${store.qteBank.size} questions · 60s limit"), Icons.Default.Bolt, Color(0xFFEC4899)) { onOpenSub(SubPage.QTE_CHECK) }
     }
 }
 
@@ -184,12 +185,14 @@ fun FocusTimerScreen(store: AppStateStore, onBack: () -> Unit) {
             secondsLeft--
             if (secondsLeft == 0) {
                 running = false
+                store.ensureDailyCountersReset()
                 store.dealDamage(if (selectedMins >= 45) 500 else 250, "FOCUS", "防切出专注 ${selectedMins}m")
                 if (store.dailyFocusCount < 6) {
                     store.dailyFocusCount++
                     store.awardCoins(30, "专注奖励")
                 }
                 store.comboMultiplier = (store.comboMultiplier + 0.05).coerceAtMost(1.5)
+                store.persistCoreState()
                 store.showToast("专注完成！")
             }
         }
@@ -397,6 +400,11 @@ fun DailyCheckScreen(store: AppStateStore, onBack: () -> Unit) {
                 if (selectedScheduleId != null) {
                     store.completeSchedule(activeDateKey, selectedScheduleId!!)
                 } else {
+                    if (store.lockState != LockLifecycleState.LOCKED) {
+                        store.showToast("请先上锁后再进行日常核验结算")
+                        return@Button
+                    }
+                    store.ensureDailyCountersReset()
                     store.dealDamage(450, "DAILY", "检查节点打卡")
                     if (store.dailyTaskCount < 3) {
                         store.dailyTaskCount++
@@ -450,6 +458,7 @@ fun RouletteScreen(store: AppStateStore, onBack: () -> Unit) {
                         if (store.coins < 50) store.showToast("金币不足 50")
                         else {
                             store.coins -= 50
+                            store.persistCoreState()
                             activeRun = true; round = 0; pot = 50
                             statusText = "已入场！点击扣动扳机（中弹则 Boss 回血 300 HP）"
                         }
@@ -474,6 +483,7 @@ fun RouletteScreen(store: AppStateStore, onBack: () -> Unit) {
                                         statusText = "安全过关！奖池翻倍至 $pot 金币"
                                         if (round >= 3) {
                                             store.coins += pot; activeRun = false
+                                            store.persistCoreState()
                                             store.recordRouletteResult("连赢 3 轮全身而退，立即入账 +$pot 金币")
                                             statusText = "连赢 3 轮全身而退！入账 $pot 金币"
                                         }
@@ -486,6 +496,7 @@ fun RouletteScreen(store: AppStateStore, onBack: () -> Unit) {
                         OutlinedButton(
                             onClick = {
                                 store.coins += pot
+                                store.persistCoreState()
                                 store.recordRouletteResult("第 $round 轮见好就收，入账 +$pot 金币")
                                 statusText = "见好就收！入账 $pot 金币"
                                 activeRun = false; pot = 0
@@ -683,37 +694,59 @@ fun QteCheckScreen(store: AppStateStore, onBack: () -> Unit) {
     val q = remember { store.qteBank.randomOrNull() ?: GameCatalog.defaultQteBank.first() }
     var ans by remember { mutableStateOf("") }
     var secondsLeft by remember { mutableIntStateOf(60) }
+    var timedOut by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         while (secondsLeft > 0) {
             delay(1000)
             secondsLeft--
         }
+        if (!timedOut) {
+            timedOut = true
+            store.san = (store.san - 5).coerceAtLeast(0)
+            store.applyBossRegen(150, "QTE 核验超时")
+            store.persistCoreState()
+            store.showToast("QTE 核验超时！SAN -5，Boss 回血 150")
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        SubpageTopBar("自定义 QTE 核验", onBack)
-        Text("限时剩余：${secondsLeft}s", fontSize = 12.sp, color = Color(0xFFFBBF24))
+        SubpageTopBar(tr("自定义 QTE 核验", "自訂 QTE 核驗", "Custom QTE Check"), onBack)
+        Text(
+            if (timedOut) tr("已超时失败", "已超時失敗", "Timed out")
+            else tr("限时剩余：${secondsLeft}s", "限時剩餘：${secondsLeft}s", "Time left: ${secondsLeft}s"),
+            fontSize = 12.sp,
+            color = if (timedOut) Color(0xFFF87171) else Color(0xFFFBBF24),
+        )
         Spacer(Modifier.height(6.dp))
-        Text("题目：${q.question}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        Text("${tr("题目", "題目", "Question")}：${q.question}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = ans,
             onValueChange = { ans = it },
-            label = { Text("输入正确答案", color = Color(0xFF94A3B8)) },
+            label = { Text(tr("输入正确答案", "輸入正確答案", "Enter answer"), color = Color(0xFF94A3B8)) },
             colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
+            enabled = !timedOut,
         )
         Spacer(Modifier.height(10.dp))
-        Button(onClick = {
-            if (ans.trim() == q.answer) {
-                store.dealDamage(180, "QTE", "QTE 核验")
-                store.awardCoins(25, "QTE 奖励")
-                store.showToast("QTE 通过")
-                onBack()
-            } else store.showToast("答案错误")
-        }, modifier = Modifier.fillMaxWidth()) { Text("提交校验") }
+        Button(
+            enabled = !timedOut,
+            onClick = {
+                if (store.lockState != LockLifecycleState.LOCKED) {
+                    store.showToast("请先上锁后再进行 QTE 核验")
+                    return@Button
+                }
+                if (ans.trim() == q.answer) {
+                    store.dealDamage(180, "QTE", "QTE 核验")
+                    store.awardCoins(25, "QTE 奖励")
+                    store.showToast("QTE 通过")
+                    onBack()
+                } else store.showToast("答案错误")
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(tr("提交校验", "提交校驗", "Submit")) }
     }
 }
 
@@ -725,12 +758,16 @@ fun MarketTabScreen(store: AppStateStore) {
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 96.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("商店中心", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-            Text("${store.coins} 币 | ${store.honorPoints} 荣誉", fontSize = 12.sp, color = Color(0xFFFBBF24))
+            Text(tr("商店中心", "商店中心", "Market"), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+            Text("${store.coins} ${tr("币", "幣", "Coins")} | ${store.honorPoints} ${tr("荣誉", "榮譽", "Honor")}", fontSize = 12.sp, color = Color(0xFFFBBF24))
         }
         Spacer(Modifier.height(10.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("道具商店", "荣誉商店", "背包").forEachIndexed { i, t ->
+            listOf(
+                tr("道具商店", "道具商店", "Items"),
+                tr("荣誉商店", "榮譽商店", "Honor"),
+                tr("背包", "背包", "Bag"),
+            ).forEachIndexed { i, t ->
                 Button(
                     onClick = { subTab = i },
                     modifier = Modifier.weight(1f),
@@ -744,6 +781,20 @@ fun MarketTabScreen(store: AppStateStore) {
         Spacer(Modifier.height(12.dp))
 
         if (subTab == 0) {
+            if (store.loanActive) {
+                Surface(shape = RoundedCornerShape(16.dp), color = Color(0xFF3B1219), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                    Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(tr("黑市高利贷待偿还", "黑市高利貸待償還", "Unpaid Market Loan"), fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5), fontSize = 13.sp)
+                            Text(tr("需还 450 金币，未还前无法通关", "需還 450 金幣，未還前無法通關", "450 coins required before unlock"), fontSize = 11.sp, color = Color(0xFFE2E8F0))
+                        }
+                        Button(
+                            onClick = { store.repayLoan() },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
+                        ) { Text(tr("还款 450", "還款 450", "Repay 450"), fontSize = 11.sp) }
+                    }
+                }
+            }
             Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text("常驻基础补给", fontWeight = FontWeight.Bold, color = Color.White)
@@ -768,9 +819,8 @@ fun MarketTabScreen(store: AppStateStore) {
                             Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text(v.label, fontSize = 12.sp, color = Color.White)
                                 OutlinedButton(onClick = {
-                                    if (store.freeShards < v.costShards) store.showToast("自由碎片不足")
-                                    else { store.freeShards -= v.costShards; store.executeUnlock("TEMP_BREAK") }
-                                }) { Text("${v.costShards} 碎片", fontSize = 11.sp) }
+                                    store.redeemEndlessVoucher(v)
+                                }) { Text("${v.costShards} ${tr("碎片", "碎片", "Shards")}", fontSize = 11.sp) }
                             }
                         }
                     }
@@ -789,14 +839,17 @@ fun MarketTabScreen(store: AppStateStore) {
                             if (owned) {
                                 if (item.category == "称号") store.equippedTitle = item.name.removePrefix("称号：")
                                 if (item.category == "外观") store.equippedFrame = item.id
+                                store.persistCoreState()
                                 store.showToast("已装备 ${item.name}")
                             } else if (store.honorPoints >= item.costHonor) {
                                 store.honorPoints -= item.costHonor
                                 store.ownedHonorIds.add(item.id)
                                 if (item.category == "称号") store.equippedTitle = item.name.removePrefix("称号：")
+                                if (item.category == "外观") store.equippedFrame = item.id
+                                store.persistCoreState()
                                 store.showToast("兑换成功")
                             } else store.showToast("荣誉点不足")
-                        }) { Text(if (owned) "装备" else "${item.costHonor} 荣誉", fontSize = 11.sp) }
+                        }) { Text(if (owned) tr("装备", "裝備", "Equip") else "${item.costHonor} ${tr("荣誉", "榮譽", "Honor")}", fontSize = 11.sp) }
                     }
                 }
             }
@@ -837,30 +890,9 @@ fun MarketTabScreen(store: AppStateStore) {
             text = { Text("${item.school}\n\n${item.desc}", color = Color(0xFFCBD5E1), fontSize = 13.sp) },
             confirmButton = {
                 Button(onClick = {
-                    if (item.id == "mkt_loan") {
-                        if (store.loanActive) store.showToast("已有未还高利贷")
-                        else { store.loanActive = true; store.coins += 300; store.showToast("借出300币") }
-                    } else if (store.coins < item.basePrice) {
-                        store.showToast("金币不足")
-                    } else {
-                        store.coins -= item.basePrice
-                        when (item.id) {
-                            "sup_xray" -> store.activateXray5s()
-                            "sup_break" -> store.executeUnlock("TEMP_BREAK")
-                            "sup_defrost" -> store.clearFreeze()
-                            "mkt_adrenaline" -> {
-                                store.adrenalineUntilMs = System.currentTimeMillis() + 6 * 3600_000L
-                                store.adrenalineExtraEarned = 0
-                                store.showToast("已购买 ${item.name}")
-                            }
-                            else -> {
-                                store.inventory[item.name] = (store.inventory[item.name] ?: 0) + 1
-                                store.showToast("已购买 ${item.name}")
-                            }
-                        }
-                    }
+                    store.purchaseMarketItem(item)
                     inspectedItem = null
-                }) { Text(if (item.basePrice == 0) "立即触发" else "支付 ${item.basePrice} 币") }
+                }) { Text(if (item.basePrice == 0) tr("立即触发", "立即觸發", "Trigger") else "${tr("支付", "支付", "Pay")} ${item.basePrice} ${tr("币", "幣", "Coins")}") }
             },
             dismissButton = {
                 TextButton(onClick = { inspectedItem = null }) { Text("关闭") }

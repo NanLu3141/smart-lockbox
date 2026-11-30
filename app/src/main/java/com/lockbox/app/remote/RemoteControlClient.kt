@@ -3,6 +3,7 @@ package com.lockbox.app.remote
 import com.lockbox.app.core.LockSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -87,8 +88,12 @@ class RemoteControlClient {
         val base = relayUrl.trim().trimEnd('/')
         if (base.isEmpty()) return@withContext emptyList()
         return@withContext try {
+            val pollUrl = "$base/api/poll".toHttpUrlOrNull()?.newBuilder()
+                ?.addQueryParameter("room", roomId)
+                ?.addQueryParameter("token", token)
+                ?.build() ?: return@withContext emptyList()
             val req = Request.Builder()
-                .url("$base/api/poll?room=$roomId&token=$token")
+                .url(pollUrl)
                 .get()
                 .build()
             client.newCall(req).execute().use { resp ->

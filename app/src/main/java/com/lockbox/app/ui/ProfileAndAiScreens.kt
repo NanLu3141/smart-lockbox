@@ -22,7 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -52,8 +51,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lockbox.app.ble.BleConnectionState
 import com.lockbox.app.ble.RealBleLockController
+import com.lockbox.app.core.AppLanguage
 import com.lockbox.app.core.LockLifecycleState
 import com.lockbox.app.core.QteItem
+import com.lockbox.app.core.tr
 import com.lockbox.app.data.AppStateStore
 import kotlinx.coroutines.launch
 
@@ -103,10 +104,10 @@ fun ProfileTabScreen(store: AppStateStore, ble: RealBleLockController, onOpenSub
         }
 
         Spacer(Modifier.height(12.dp))
-        ProfileMenuRow("AI 监管聊天室", "所有申请须经在线 AI 审核同意，离线无效") { onOpenSub(SubPage.AI_CHAT) }
-        ProfileMenuRow("AI 性格、背景故事与 API 设置", "锁局中人设锁定，仅可修改 API 与模型") { onOpenSub(SubPage.AI_SETTINGS) }
-        ProfileMenuRow("蓝牙设备扫描与解锁码", "扫描 KS-CB 设备、查看电量与解锁码应急通道") { onOpenSub(SubPage.BLE_SCAN) }
-        ProfileMenuRow("界面配色、专注与远程设置", "自定义主题颜色、远程中转、专注时长与 QTE 题库") { onOpenSub(SubPage.GENERAL_SETTINGS) }
+        ProfileMenuRow(tr("AI 监管聊天室", "AI 監管聊天室", "AI Warden Chat"), tr("所有申请须经在线 AI 审核同意，离线无效", "所有申請須經線上 AI 審核同意，離線無效", "Requests require online AI approval")) { onOpenSub(SubPage.AI_CHAT) }
+        ProfileMenuRow(tr("AI 性格、背景故事与 API 设置", "AI 性格、背景故事與 API 設定", "AI Persona & API Settings"), tr("锁局中人设锁定，仅可修改 API 与模型", "鎖局中人設鎖定，僅可修改 API 與模型", "Persona locked during session; API editable")) { onOpenSub(SubPage.AI_SETTINGS) }
+        ProfileMenuRow(tr("蓝牙设备扫描与解锁码", "藍牙裝置掃描與解鎖碼", "BLE Scan & Recovery Code"), tr("扫描 KS-CB 设备、查看电量与解锁码应急通道", "掃描 KS-CB 裝置、查看電量與解鎖碼應急通道", "Scan KS-CB, battery & emergency code")) { onOpenSub(SubPage.BLE_SCAN) }
+        ProfileMenuRow(tr("语言、界面配色、专注与远程设置", "語言、介面配色、專注與遠端設定", "Language, Theme, Focus & Remote"), tr("切换语言、自定义主题配色、远程中转与 QTE 题库", "切換語言、自訂主題配色、遠端中轉與 QTE 題庫", "Language, theme colors, relay & QTE bank")) { onOpenSub(SubPage.GENERAL_SETTINGS) }
     }
 }
 
@@ -127,7 +128,6 @@ private fun ProfileMenuRow(title: String, sub: String, onClick: () -> Unit) {
 fun AiChatScreen(store: AppStateStore, onOpenSettings: () -> Unit, onBack: () -> Unit) {
     var input by remember { mutableStateOf("") }
     var showTable by remember { mutableStateOf(true) }
-    var showBribeDialog by remember { mutableStateOf(false) }
     val p = store.activePersona()
     val rec = store.aiRecordTable
     val memCount = store.aiLogs.count {
@@ -270,65 +270,21 @@ fun AiChatScreen(store: AppStateStore, onOpenSettings: () -> Unit, onBack: () ->
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = input, onValueChange = { input = it }, placeholder = { Text("输入监管申请...") }, modifier = Modifier.weight(1f), singleLine = true)
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                placeholder = { Text(tr("输入监管申请或自然语言对话...", "輸入監管申請或自然語言對話...", "Message or request in natural language...")) },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+            )
             Spacer(Modifier.width(6.dp))
-            OutlinedButton(onClick = { showBribeDialog = true }) { Text("行贿", fontSize = 12.sp) }
-            Spacer(Modifier.width(6.dp))
-            Button(onClick = {
-                if (input.isNotBlank()) { store.sendToAi(input); input = "" }
-            }) { Text("发送") }
+            Button(
+                enabled = !store.isAiSending,
+                onClick = {
+                    if (input.isNotBlank()) { store.sendToAi(input); input = "" }
+                },
+            ) { Text(if (store.isAiSending) tr("发送中", "發送中", "Sending") else tr("发送", "發送", "Send")) }
         }
-    }
-
-    if (showBribeDialog) {
-        var bribeAmtStr by remember { mutableStateOf("100") }
-        var bribeGoal by remember { mutableStateOf("临时放风 15 分钟") }
-        var bribePlea by remember { mutableStateOf("通融一下吧") }
-        AlertDialog(
-            onDismissRequest = { showBribeDialog = false },
-            containerColor = Color(0xFF161F33),
-            title = { Text("向 ${p.name} 行贿（当前 ${store.coins} 金币）", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = bribeAmtStr,
-                        onValueChange = { bribeAmtStr = it.filter { c -> c.isDigit() } },
-                        label = { Text("上交金币数量") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("临时放风 15 分钟", "强制解冻", "减时").forEach { g ->
-                            OutlinedButton(onClick = { bribeGoal = g }, modifier = Modifier.weight(1f)) {
-                                Text(g.take(4), fontSize = 10.sp)
-                            }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = bribePlea,
-                        onValueChange = { bribePlea = it },
-                        label = { Text("附言 / 诉求（$bribeGoal）") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val amt = bribeAmtStr.toIntOrNull() ?: 0
-                    if (amt <= 0) {
-                        store.showToast("请输入有效的行贿金币数量")
-                    } else if (amt > store.coins) {
-                        store.showToast("金币不足（当前 ${store.coins} 币）")
-                    } else {
-                        store.sendToAi(message = bribePlea, bribeCoins = amt, bribeGoal = bribeGoal, bribePlea = bribePlea)
-                        showBribeDialog = false
-                    }
-                }) { Text("确认上交") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showBribeDialog = false }) { Text("取消") }
-            },
-        )
     }
 }
 
@@ -572,9 +528,26 @@ fun GeneralSettingsScreen(store: AppStateStore, onBack: () -> Unit) {
     )
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 96.dp)) {
-        SubpageTopBar("界面配色、专注与远程设置", onBack)
+        SubpageTopBar(tr("语言、界面配色、专注与远程设置", "語言、介面配色、專注與遠端設定", "Language, Theme, Focus & Remote"), onBack)
 
-        Text("界面主题颜色自定义", fontWeight = FontWeight.Bold)
+        Text(tr("应用语言 / Language", "應用語言 / Language", "App Language"), fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppLanguage.entries.forEach { langOpt ->
+                val sel = store.appLanguage == langOpt
+                Button(
+                    onClick = { store.saveAppLanguage(langOpt) },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (sel) Color(0xFF2563EB) else Color(0xFF1D2842),
+                        contentColor = Color.White,
+                    ),
+                ) { Text(langOpt.displayName, fontSize = 12.sp, color = Color.White) }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+
+        Text(tr("界面主题颜色自定义", "介面主題顏色自訂", "Custom Theme Colors"), fontWeight = FontWeight.Bold)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = themeEnabled, onCheckedChange = { themeEnabled = it })
             Text("启用自定义配色（关闭则随 Boss 动态切换）", fontSize = 12.sp)
@@ -622,35 +595,43 @@ fun GeneralSettingsScreen(store: AppStateStore, onBack: () -> Unit) {
         Button(onClick = { store.saveRemoteRelayUrl(relayUrlStr) }) { Text("保存远程中转地址") }
 
         Spacer(Modifier.height(14.dp))
-        OutlinedTextField(value = minsStr, onValueChange = { minsStr = it.filter { c -> c.isDigit() } }, label = { Text("单次专注时长（分钟）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(value = minsStr, onValueChange = { minsStr = it.filter { c -> c.isDigit() } }, label = { Text(tr("单次专注时长（分钟）", "單次專注時長（分鐘）", "Focus duration (minutes)")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = store.strictAntiSwitch, onCheckedChange = { store.strictAntiSwitch = it })
-            Text("开启切出后台判败惩罚", fontSize = 12.sp)
+            Checkbox(checked = store.strictAntiSwitch, onCheckedChange = {
+                store.strictAntiSwitch = it
+                store.persistCoreState()
+            })
+            Text(tr("开启切出后台判败惩罚", "開啟切出背景判敗懲罰", "Enable anti-switch failure penalty"), fontSize = 12.sp)
         }
         Button(onClick = {
             store.focusMinutesSetting = (minsStr.toIntOrNull() ?: 25).coerceIn(1, 180)
-            store.showToast("专注设置已保存")
-        }) { Text("保存专注设置") }
+            store.persistCoreState()
+            store.showToast(tr("专注设置已保存", "專注設定已儲存", "Focus settings saved"))
+        }) { Text(tr("保存专注设置", "儲存專注設定", "Save Focus Settings")) }
 
         Spacer(Modifier.height(14.dp))
-        Text("自定义 QTE 题库 (${store.qteBank.size} 题)", fontWeight = FontWeight.Bold)
+        Text(tr("自定义 QTE 题库 (${store.qteBank.size} 题)", "自訂 QTE 題庫 (${store.qteBank.size} 題)", "Custom QTE Bank (${store.qteBank.size})"), fontWeight = FontWeight.Bold)
         store.qteBank.forEach { q ->
             Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("${q.question} -> ${q.answer}", fontSize = 12.sp)
                 if (store.qteBank.size > 1) {
-                    TextButton(onClick = { store.qteBank.remove(q) }) { Text("删除", color = Color(0xFFF87171)) }
+                    TextButton(onClick = {
+                        store.qteBank.remove(q)
+                        store.persistCoreState()
+                    }) { Text(tr("删除", "刪除", "Delete"), color = Color(0xFFF87171)) }
                 }
             }
         }
-        OutlinedTextField(value = newQ, onValueChange = { newQ = it }, label = { Text("新题目") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = newA, onValueChange = { newA = it }, label = { Text("对应答案") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = newQ, onValueChange = { newQ = it }, label = { Text(tr("新题目", "新題目", "New Question")) }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = newA, onValueChange = { newA = it }, label = { Text(tr("对应答案", "對應答案", "Answer")) }, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = {
             if (newQ.isNotBlank() && newA.isNotBlank()) {
                 store.qteBank.add(QteItem("qte_${System.currentTimeMillis()}", newQ.trim(), newA.trim()))
+                store.persistCoreState()
                 newQ = ""; newA = ""
             }
-        }) { Text("+ 添加 QTE 题目") }
+        }) { Text(tr("+ 添加 QTE 题目", "+ 新增 QTE 題目", "+ Add QTE Question")) }
 
         Spacer(Modifier.height(16.dp))
         Text("后台保活服务（默认关闭）", fontWeight = FontWeight.Bold)

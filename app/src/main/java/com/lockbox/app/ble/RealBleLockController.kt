@@ -1,5 +1,6 @@
 package com.lockbox.app.ble
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
@@ -12,7 +13,9 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -90,6 +93,22 @@ class RealBleLockController(private val context: Context) {
     private var pendingWriteDeferred: CompletableDeferred<Boolean>? = null
     private var pendingReadDeferred: CompletableDeferred<Int?>? = null
 
+    private fun failPendingOps() {
+        pendingWriteDeferred?.complete(false)
+        pendingWriteDeferred = null
+        pendingReadDeferred?.complete(null)
+        pendingReadDeferred = null
+    }
+
+    fun hasBlePermissions(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val dev = result.device ?: return
@@ -117,7 +136,8 @@ class RealBleLockController(private val context: Context) {
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             if (status != BluetoothGatt.GATT_SUCCESS) {
-                gatt.close()
+                failPendingOps()
+                try { gatt.close() } catch (_: SecurityException) { }
                 activeGatt = null
                 writeChar = null
                 batteryChar = null
@@ -139,9 +159,15 @@ class RealBleLockController(private val context: Context) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 reconnectAttempts = 0
                 _lastLog.value = "已连接 ${gatt.device.address}，正在发现服务..."
-                gatt.discoverServices()
+                try {
+                    gatt.discoverServices()
+                } catch (e: SecurityException) {
+                    _connectionState.value = BleConnectionState.ERROR
+                    _lastLog.value = "缺少蓝牙权限：${e.message}"
+                }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                gatt.close()
+                failPendingOps()
+                try { gatt.close() } catch (_: SecurityException) { }
                 activeGatt = null
                 writeChar = null
                 batteryChar = null
@@ -225,6 +251,11 @@ class RealBleLockController(private val context: Context) {
     fun isBluetoothEnabled(): Boolean = adapter?.isEnabled == true
 
     fun startScan() {
+        if (!hasBlePermissions()) {
+            _connectionState.value = BleConnectionState.ERROR
+            _lastLog.value = "缺少蓝牙/定位权限，请在系统设置中授权"
+            return
+        }
         val scanner = adapter?.bluetoothLeScanner
         if (scanner == null) {
             _lastLog.value = "蓝牙未开启或设备不支持 BLE"
@@ -236,17 +267,27 @@ class RealBleLockController(private val context: Context) {
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
-        scanner.startScan(null, settings, scanCallback)
-        scope.launch {
-            delay(8000)
-            if (_connectionState.value == BleConnectionState.SCANNING) {
-                stopScan()
+        try {
+            scanner.startScan(null, settings, scanCallback)
+            scope.launch {
+                delay(8000)
+                if (_connectionState.value == BleConnectionState.SCANNING) {
+                    stopScan()
+                }
             }
+        } catch (e: SecurityException) {
+            _connectionState.value = BleConnectionState.ERROR
+            _lastLog.value = "BLE 扫描权限异常：${e.message}"
         }
     }
 
     fun stopScan() {
-        adapter?.bluetoothLeScanner?.stopScan(scanCallback)
+        if (hasBlePermissions()) {
+            try {
+                adapter?.bluetoothLeScanner?.stopScan(scanCallback)
+            } catch (_: SecurityException) {
+            }
+        }
         if (_connectionState.value == BleConnectionState.SCANNING) {
             _connectionState.value = if (activeGatt != null && writeChar != null) {
                 BleConnectionState.READY
@@ -257,6 +298,11 @@ class RealBleLockController(private val context: Context) {
     }
 
     fun connect(device: BluetoothDevice) {
+        if (!hasBlePermissions()) {
+            _connectionState.value = BleConnectionState.ERROR
+            _lastLog.value = "缺少蓝牙连接权限，请先授权"
+            return
+        }
         stopScan()
         userRequestedDisconnect = false
         reconnectAttempts = 0
@@ -265,24 +311,43 @@ class RealBleLockController(private val context: Context) {
     }
 
     fun connectByMac(mac: String): Boolean {
-        val dev = adapter?.getRemoteDevice(mac) ?: return false
+        if (!hasBlePermissions()) return false
+        val dev = try {
+            adapter?.getRemoteDevice(mac)
+        } catch (_: Exception) {
+            null
+        } ?: return false
         connect(dev)
         return true
     }
 
     private fun connectInternal(device: BluetoothDevice) {
-        activeGatt?.close()
-        activeGatt = null
-        _connectionState.value = BleConnectionState.CONNECTING
-        _lastLog.value = "正在直连 ${device.name ?: "KS-CB"} (${device.address})..."
-        activeGatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        if (!hasBlePermissions()) {
+            _connectionState.value = BleConnectionState.ERROR
+            _lastLog.value = "缺少蓝牙连接权限"
+            return
+        }
+        try {
+            activeGatt?.close()
+            activeGatt = null
+            _connectionState.value = BleConnectionState.CONNECTING
+            _lastLog.value = "正在直连 ${device.name ?: "KS-CB"} (${device.address})..."
+            activeGatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        } catch (e: SecurityException) {
+            _connectionState.value = BleConnectionState.ERROR
+            _lastLog.value = "蓝牙连接权限异常：${e.message}"
+        }
     }
 
     fun disconnect() {
         userRequestedDisconnect = true
+        failPendingOps()
         stopScan()
-        activeGatt?.disconnect()
-        activeGatt?.close()
+        try {
+            activeGatt?.disconnect()
+            activeGatt?.close()
+        } catch (_: SecurityException) {
+        }
         activeGatt = null
         writeChar = null
         batteryChar = null
@@ -295,22 +360,28 @@ class RealBleLockController(private val context: Context) {
     suspend fun sendLock(): Result<Unit> = writeControlCommand(KsCbProtocol.CMD_LOCK, "闭锁/复位 (01 00)")
 
     private suspend fun writeControlCommand(payload: ByteArray, label: String): Result<Unit> = gattMutex.withLock {
+        if (!hasBlePermissions()) return Result.failure(IllegalStateException("缺少蓝牙连接权限"))
         val gatt = activeGatt ?: return Result.failure(IllegalStateException("蓝牙未连接"))
         val ch = writeChar ?: return Result.failure(IllegalStateException("0xFFE3 特征值未就绪"))
 
         val deferred = CompletableDeferred<Boolean>()
         pendingWriteDeferred = deferred
 
-        val initiated = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val code = gatt.writeCharacteristic(ch, payload, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
-            code == android.bluetooth.BluetoothStatusCodes.SUCCESS
-        } else {
-            @Suppress("DEPRECATION")
-            ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-            @Suppress("DEPRECATION")
-            ch.value = payload
-            @Suppress("DEPRECATION")
-            gatt.writeCharacteristic(ch)
+        val initiated = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val code = gatt.writeCharacteristic(ch, payload, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
+                code == android.bluetooth.BluetoothStatusCodes.SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                @Suppress("DEPRECATION")
+                ch.value = payload
+                @Suppress("DEPRECATION")
+                gatt.writeCharacteristic(ch)
+            }
+        } catch (e: SecurityException) {
+            pendingWriteDeferred = null
+            return Result.failure(IllegalStateException("蓝牙写入权限异常：${e.message}"))
         }
 
         if (!initiated) {
@@ -319,21 +390,40 @@ class RealBleLockController(private val context: Context) {
             return Result.failure(IllegalStateException("GATT 写入启动失败"))
         }
 
-        val ok = withTimeoutOrNull(4000) { deferred.await() } ?: true
+        val ok = try {
+            withTimeoutOrNull(4000) { deferred.await() } ?: false
+        } finally {
+            pendingWriteDeferred = null
+        }
         val hex = payload.joinToString(" ") { "%02X".format(it) }
-        _lastLog.value = "已写入 0xFFE3 [$hex] -> $label"
-        return if (ok) Result.success(Unit) else Result.failure(IllegalStateException("GATT 写入回调异常"))
+        if (ok) {
+            _lastLog.value = "已写入 0xFFE3 [$hex] -> $label"
+            return Result.success(Unit)
+        } else {
+            _lastLog.value = "写入超时或失败 [$hex] -> $label"
+            return Result.failure(IllegalStateException("GATT 写入超时或回调异常"))
+        }
     }
 
     suspend fun readBattery(): Int? = gattMutex.withLock {
+        if (!hasBlePermissions()) return null
         val gatt = activeGatt ?: return null
         val ch = batteryChar ?: return null
         val deferred = CompletableDeferred<Int?>()
         pendingReadDeferred = deferred
-        if (!gatt.readCharacteristic(ch)) {
+        val started = try {
+            gatt.readCharacteristic(ch)
+        } catch (_: SecurityException) {
+            false
+        }
+        if (!started) {
             pendingReadDeferred = null
             return null
         }
-        return withTimeoutOrNull(3000) { deferred.await() }
+        return try {
+            withTimeoutOrNull(3000) { deferred.await() }
+        } finally {
+            pendingReadDeferred = null
+        }
     }
 }
