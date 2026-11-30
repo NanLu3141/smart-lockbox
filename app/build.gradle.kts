@@ -37,6 +37,19 @@ android {
         compose = true
         buildConfig = true
     }
+
+    flavorDimensions += "edition"
+    productFlavors {
+        create("kaoyan") {
+            dimension = "edition"
+            buildConfigField("boolean", "ENABLE_KAOYAN_VOCAB", "true")
+        }
+        create("standard") {
+            dimension = "edition"
+            applicationIdSuffix = ".standard"
+            buildConfigField("boolean", "ENABLE_KAOYAN_VOCAB", "false")
+        }
+    }
 }
 
 dependencies {

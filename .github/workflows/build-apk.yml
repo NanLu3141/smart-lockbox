@@ -23,11 +23,17 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+      - name: Build Debug APKs (Kaoyan & Standard)
+        run: gradle assembleKaoyanDebug assembleStandardDebug --no-daemon
 
-      - name: Upload APK Artifact
+      - name: Upload Kaoyan APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SmartLockbox-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: SmartLockbox-kaoyan-debug-apk
+          path: app/build/outputs/apk/kaoyan/debug/app-kaoyan-debug.apk
+
+      - name: Upload Standard APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmartLockbox-standard-debug-apk
+          path: app/build/outputs/apk/standard/debug/app-standard-debug.apk

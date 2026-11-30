@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.lockbox.app.BuildConfig
 import com.lockbox.app.core.FateCard
 import com.lockbox.app.core.GameCatalog
 import com.lockbox.app.core.LockLifecycleState
@@ -511,11 +512,42 @@ fun RouletteScreen(store: AppStateStore, onBack: () -> Unit) {
 
 @Composable
 fun BombDefuseScreen(store: AppStateStore, onBack: () -> Unit) {
-    fun nextQuestion(): Pair<com.lockbox.app.core.KaoyanWord, List<String>> {
-        val target = GameCatalog.kaoyanWords.random()
-        val distractors = GameCatalog.kaoyanWords.filter { it.word != target.word }.shuffled().take(3).map { it.meaning }
-        val options = (distractors + target.meaning).shuffled()
-        return target to options
+    val useKaoyan = BuildConfig.ENABLE_KAOYAN_VOCAB
+
+    fun nextQuestion(): Triple<String, String, List<String>> {
+        if (useKaoyan) {
+            val target = GameCatalog.kaoyanWords.random()
+            val distractors = GameCatalog.kaoyanWords.filter { it.word != target.word }.shuffled().take(3).map { it.meaning }
+            val options = (distractors + target.meaning).shuffled()
+            return Triple(target.word, target.meaning, options)
+        } else {
+            val op = (0..2).random()
+            val (prompt, ans) = when (op) {
+                0 -> {
+                    val a = (15..89).random()
+                    val b = (12..79).random()
+                    "$a + $b = ?" to (a + b)
+                }
+                1 -> {
+                    val a = (45..135).random()
+                    val b = (11..44).random()
+                    "$a - $b = ?" to (a - b)
+                }
+                else -> {
+                    val a = (6..18).random()
+                    val b = (4..14).random()
+                    "$a × $b = ?" to (a * b)
+                }
+            }
+            val wrongs = mutableSetOf<Int>()
+            while (wrongs.size < 3) {
+                val delta = listOf(-12, -10, -8, -5, -3, -2, -1, 1, 2, 3, 5, 8, 10, 12).random()
+                val cand = (ans + delta).coerceAtLeast(1)
+                if (cand != ans) wrongs.add(cand)
+            }
+            val options = (wrongs.map { it.toString() } + ans.toString()).shuffled()
+            return Triple(prompt, ans.toString(), options)
+        }
     }
 
     var question by remember { mutableStateOf(nextQuestion()) }
@@ -537,7 +569,7 @@ fun BombDefuseScreen(store: AppStateStore, onBack: () -> Unit) {
     }
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
-        SubpageTopBar("60 秒考研单词拆弹", onBack)
+        SubpageTopBar(if (useKaoyan) "60 秒考研单词拆弹" else "60 秒限时心算拆弹", onBack)
         Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -546,7 +578,12 @@ fun BombDefuseScreen(store: AppStateStore, onBack: () -> Unit) {
                 }
                 Spacer(Modifier.height(10.dp))
                 if (!active) {
-                    Text("规则：60 秒内从随机考研词汇中选对 10 个中文释义即可成功拆弹。", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                    Text(
+                        if (useKaoyan) "规则：60 秒内从随机考研词汇中选对 10 个中文释义即可成功拆弹。"
+                        else "规则：60 秒内连续选对 10 道心算选择题即可成功拆弹。",
+                        fontSize = 12.sp,
+                        color = Color(0xFF94A3B8),
+                    )
                     Spacer(Modifier.height(12.dp))
                     Button(
                         onClick = {
@@ -556,28 +593,32 @@ fun BombDefuseScreen(store: AppStateStore, onBack: () -> Unit) {
                             active = true
                         },
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("启动 60 秒考研单词拆弹") }
+                    ) { Text(if (useKaoyan) "启动 60 秒考研单词拆弹" else "启动 60 秒限时心算拆弹") }
                 } else {
-                    Text("请选择单词的正确释义：", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                    Text(
+                        if (useKaoyan) "请选择单词的正确释义：" else "请选择正确的计算结果：",
+                        fontSize = 12.sp,
+                        color = Color(0xFF94A3B8),
+                    )
                     Spacer(Modifier.height(6.dp))
-                    Text(question.first.word, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    Text(question.first, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                     Spacer(Modifier.height(12.dp))
-                    question.second.forEach { opt ->
+                    question.third.forEach { opt ->
                         OutlinedButton(
                             onClick = {
-                                if (opt == question.first.meaning) {
+                                if (opt == question.second) {
                                     correctCount++
                                     if (correctCount >= 10) {
                                         active = false
-                                        store.dealDamage(500, "QTE", "考研单词拆弹成功")
-                                        store.awardCoins(80, "单词拆弹奖励")
+                                        store.dealDamage(500, "QTE", if (useKaoyan) "考研单词拆弹成功" else "限时心算拆弹成功")
+                                        store.awardCoins(80, "拆弹奖励")
                                         store.showToast("拆弹成功！伤害 500 HP，+80 币")
                                         onBack()
                                     } else {
                                         question = nextQuestion()
                                     }
                                 } else {
-                                    store.showToast("选错了：${question.first.word} 意为「${question.first.meaning}」")
+                                    store.showToast("选错了：${question.first} 正确答案为「${question.second}」")
                                     question = nextQuestion()
                                 }
                             },
