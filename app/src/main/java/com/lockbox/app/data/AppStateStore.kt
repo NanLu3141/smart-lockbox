@@ -12,8 +12,10 @@ import androidx.security.crypto.MasterKey
 import com.lockbox.app.ai.AiDecision
 import com.lockbox.app.ai.AiWardenClient
 import com.lockbox.app.ble.RealBleLockController
+import androidx.compose.ui.graphics.Color
 import com.lockbox.app.core.AiChatLog
 import com.lockbox.app.core.AiPersona
+import com.lockbox.app.core.BossThemePalette
 import com.lockbox.app.core.ClockAnchor
 import com.lockbox.app.core.GameCatalog
 import com.lockbox.app.core.LockLifecycleState
@@ -21,8 +23,15 @@ import com.lockbox.app.core.LockMode
 import com.lockbox.app.core.LockSession
 import com.lockbox.app.core.MonotonicClockEngine
 import com.lockbox.app.core.QteItem
+import com.lockbox.app.core.RemotePermissions
 import com.lockbox.app.core.ScheduleItem
 import com.lockbox.app.core.UnlockCodeUtil
+import com.lockbox.app.core.WardenMode
+import com.lockbox.app.core.formatMinutesText
+import com.lockbox.app.remote.RemoteCommand
+import com.lockbox.app.remote.RemoteControlClient
+import com.lockbox.app.remote.RemotePolicyGuard
+import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,6 +47,7 @@ class AppStateStore(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val aiClient = AiWardenClient()
+    private val remoteClient = RemoteControlClient()
 
     private val encryptedPrefs by lazy {
         val masterKey = MasterKey.Builder(context)
@@ -82,6 +92,12 @@ class AppStateStore(
     var apiBaseUrl by mutableStateOf("")
     var apiModel by mutableStateOf("deepseek-chat")
     var apiKey by mutableStateOf("")
+    var remoteRelayUrl by mutableStateOf("")
+    var customThemeEnabled by mutableStateOf(false)
+    var customAccentHex by mutableStateOf("#F43F5E")
+    var customLockGrad1Hex by mutableStateOf("#2563EB")
+    var customLockGrad2Hex by mutableStateOf("#0EA5E9")
+    var customBgTintHex by mutableStateOf("#0D1322")
     val personas = mutableStateListOf<AiPersona>().apply { addAll(GameCatalog.presetPersonas) }
     var activePersonaId by mutableStateOf("preset_chaos")
     val aiLogs = mutableStateListOf(
@@ -99,6 +115,12 @@ class AppStateStore(
         apiBaseUrl = encryptedPrefs.getString("api_base_url", "") ?: ""
         apiModel = encryptedPrefs.getString("api_model", "deepseek-chat") ?: "deepseek-chat"
         apiKey = encryptedPrefs.getString("api_key", "") ?: ""
+        remoteRelayUrl = encryptedPrefs.getString("remote_relay_url", "") ?: ""
+        customThemeEnabled = encryptedPrefs.getBoolean("custom_theme_enabled", false)
+        customAccentHex = encryptedPrefs.getString("custom_accent_hex", "#F43F5E") ?: "#F43F5E"
+        customLockGrad1Hex = encryptedPrefs.getString("custom_lock1_hex", "#2563EB") ?: "#2563EB"
+        customLockGrad2Hex = encryptedPrefs.getString("custom_lock2_hex", "#0EA5E9") ?: "#0EA5E9"
+        customBgTintHex = encryptedPrefs.getString("custom_bg_hex", "#0D1322") ?: "#0D1322"
         val today = todayDateKey()
         schedules[today] = mutableListOf(
             ScheduleItem("sch_1", "完成 1 次防切出专注", 25, false)
@@ -108,8 +130,10 @@ class AppStateStore(
 
     private fun startClockTicker() {
         scope.launch {
+            var tickCount = 0
             while (true) {
                 delay(1000)
+                tickCount++
                 val s = session ?: continue
                 if (lockState == LockLifecycleState.LOCKED) {
                     val (updated, deltaMs) = MonotonicClockEngine.advance(context, clockAnchor)
@@ -127,8 +151,119 @@ class AppStateStore(
                         handleBossDefeated()
                     }
                 }
+                if (tickCount % 5 == 0 && s.wardenMode == WardenMode.REMOTE && remoteRelayUrl.isNotBlank()) {
+                    syncRemoteControl(s)
+                }
             }
         }
+    }
+
+    private suspend fun syncRemoteControl(s: LockSession) {
+        val roomId = s.remoteRoomId ?: return
+        val token = s.remoteControlToken ?: return
+        val payload = JSONObject().apply {
+            put("userName", userName)
+            put("lockState", lockState.name)
+            put("bossName", s.bossName)
+            put("bossHpCurrent", session?.bossHpCurrent ?: s.bossHpCurrent)
+            put("bossHpMax", s.bossHpMax)
+            put("lockedText", formatMinutesText(clockAnchor.accumulatedLockedMs / 60_000L))
+            put("battery", ble.batteryLevel.value ?: -1)
+            put("frozen", (session?.frozenUntilMs ?: 0L) > System.currentTimeMillis())
+        }
+        remoteClient.pushSessionState(remoteRelayUrl, roomId, token, payload)
+        val cmds = remoteClient.pollPendingCommands(remoteRelayUrl, roomId, token)
+        cmds.forEach { rawCmd ->
+            val currentSession = session ?: return@forEach
+            val safe = RemotePolicyGuard.filterAllowed(rawCmd, currentSession)
+            if (safe == null) {
+                addAudit("远程指令 [${rawCmd.action}] 被权限白名单拦截")
+            } else {
+                applyRemoteCommand(safe)
+            }
+        }
+    }
+
+    private fun applyRemoteCommand(cmd: RemoteCommand) {
+        val s = session ?: return
+        when (cmd.action) {
+            "add_time" -> {
+                val hp = ((cmd.minutes / 60.0) * 200).toInt()
+                session = s.copy(
+                    bossHpCurrent = (s.bossHpCurrent + hp).coerceAtMost(s.bossHpMax),
+                    totalBossRegenHp = s.totalBossRegenHp + hp,
+                )
+                addAudit("远程控制加时 ${cmd.minutes} 分钟")
+                showToast("远程控制已加时 ${cmd.minutes} 分钟")
+            }
+            "reduce_time" -> {
+                val hp = ((cmd.minutes / 60.0) * 200).toInt()
+                session = s.copy(bossHpCurrent = (s.bossHpCurrent - hp).coerceAtLeast(0))
+                addAudit("远程控制减时 ${cmd.minutes} 分钟")
+                if (session?.bossHpCurrent == 0) handleBossDefeated()
+            }
+            "freeze_lock" -> {
+                session = s.copy(frozenUntilMs = System.currentTimeMillis() + cmd.minutes * 60_000L)
+                addAudit("远程控制冻结 ${cmd.minutes} 分钟")
+                showToast("远程控制已冻结计时")
+            }
+            "unfreeze_lock" -> {
+                session = s.copy(frozenUntilMs = 0L)
+                addAudit("远程控制解除冻结")
+            }
+            "approve_temp_unlock" -> executeUnlock("TEMP_BREAK")
+            "unlock_now" -> executeUnlock("REMOTE_WARDEN_UNLOCK")
+        }
+    }
+
+    fun saveRemoteRelayUrl(url: String) {
+        remoteRelayUrl = url.trim().trimEnd('/')
+        encryptedPrefs.edit().putString("remote_relay_url", remoteRelayUrl).apply()
+        showToast("远程中转地址已保存")
+    }
+
+    fun saveCustomTheme(enabled: Boolean, accent: String, lock1: String, lock2: String, bg: String) {
+        customThemeEnabled = enabled
+        customAccentHex = accent.trim().ifEmpty { "#F43F5E" }
+        customLockGrad1Hex = lock1.trim().ifEmpty { "#2563EB" }
+        customLockGrad2Hex = lock2.trim().ifEmpty { "#0EA5E9" }
+        customBgTintHex = bg.trim().ifEmpty { "#0D1322" }
+        encryptedPrefs.edit()
+            .putBoolean("custom_theme_enabled", customThemeEnabled)
+            .putString("custom_accent_hex", customAccentHex)
+            .putString("custom_lock1_hex", customLockGrad1Hex)
+            .putString("custom_lock2_hex", customLockGrad2Hex)
+            .putString("custom_bg_hex", customBgTintHex)
+            .apply()
+        showToast("界面配色已保存")
+    }
+
+    fun resolveThemePalette(bossTheme: BossThemePalette): BossThemePalette {
+        if (!customThemeEnabled) return bossTheme
+        return BossThemePalette(
+            accent = parseHexOrDefault(customAccentHex, bossTheme.accent),
+            lockGrad1 = parseHexOrDefault(customLockGrad1Hex, bossTheme.lockGrad1),
+            lockGrad2 = parseHexOrDefault(customLockGrad2Hex, bossTheme.lockGrad2),
+            bgTint = parseHexOrDefault(customBgTintHex, bossTheme.bgTint),
+        )
+    }
+
+    private fun parseHexOrDefault(hex: String, fallback: Color): Color {
+        return try {
+            val clean = if (hex.startsWith("#")) hex else "#$hex"
+            Color(android.graphics.Color.parseColor(clean))
+        } catch (_: Exception) {
+            fallback
+        }
+    }
+
+    fun buildRemoteShareUrl(): String {
+        val s = session ?: return ""
+        val room = s.remoteRoomId ?: return ""
+        val token = s.remoteControlToken ?: return ""
+        val base = remoteRelayUrl.trim().trimEnd('/')
+        return if (base.isNotEmpty()) "$base/?room=$room&token=$token"
+        else "房间号: $room | 口令: $token（请先在通用设置中填写远程中转地址）"
     }
 
     fun activePersona(): AiPersona = personas.find { it.personaId == activePersonaId } ?: personas.first()
@@ -168,7 +303,9 @@ class AppStateStore(
         totalMinutes: Long,
         maxLockHours: Long,
         bossIdOrRandom: String,
+        wardenMode: WardenMode,
         allowAiUnlock: Boolean,
+        remotePermissions: RemotePermissions,
         unlockCode16: String,
     ) {
         scope.launch {
@@ -190,6 +327,9 @@ class AppStateStore(
             val maxLockMs = if (!isEndless && maxLockHours > 0) maxLockHours * 3600_000L else null
             clockAnchor = ClockAnchor(bootCount = MonotonicClockEngine.currentBootCount(context))
 
+            val roomId = if (wardenMode == WardenMode.REMOTE) UnlockCodeUtil.generateRandomSeed4() + UnlockCodeUtil.generateRandomSeed4() else null
+            val token = if (wardenMode == WardenMode.REMOTE) UnlockCodeUtil.generateRandomSeed4() + UnlockCodeUtil.generateRandomSeed4() + UnlockCodeUtil.generateRandomSeed4() else null
+
             session = LockSession(
                 sessionId = "SES_${System.currentTimeMillis()}",
                 mode = mode,
@@ -204,12 +344,16 @@ class AppStateStore(
                 bossHpCurrent = hpMax,
                 baseHours = if (isEndless) null else totalMinutes / 60.0,
                 maxLockMs = maxLockMs,
-                allowAiUnlock = allowAiUnlock,
+                allowAiUnlock = wardenMode == WardenMode.AI && allowAiUnlock,
+                wardenMode = wardenMode,
+                remoteRoomId = roomId,
+                remoteControlToken = token,
+                remotePermissions = remotePermissions,
                 recoveryHint = UnlockCodeUtil.format(unlockCode16).take(4) + "-****",
             )
             lockState = LockLifecycleState.LOCKED
-            addAudit("BLE 写入 01 00 闭锁成功！Boss=${boss.name}")
-            showToast("已发送 01 00 指令正式上锁")
+            addAudit("BLE 闭锁成功！模式=${wardenMode.label}, Boss=${boss.name}")
+            showToast("已正式上锁")
         }
     }
 
@@ -235,8 +379,8 @@ class AppStateStore(
             }
             if (reason == "LOW_BATTERY" || reason == "TEMP_BREAK") {
                 lockState = LockLifecycleState.TEMP_UNLOCKED
-                addAudit("已发送 01 06 临时放风开锁")
-                showToast("已发送 01 06 临时开锁")
+                addAudit("已开启临时放风")
+                showToast("临时放风已开启")
             } else {
                 val honorBonus = coins / 10
                 honorPoints += honorBonus
@@ -244,7 +388,7 @@ class AppStateStore(
                 lockState = LockLifecycleState.SETTLED
                 session = null
                 loanActive = false
-                addAudit("已发送 01 06 开锁清算，+$honorBonus 荣誉点")
+                addAudit("开锁清算完成，+$honorBonus 荣誉点")
                 showToast("开锁成功！+$honorBonus 荣誉点")
             }
         }
@@ -255,7 +399,7 @@ class AppStateStore(
             val res = ble.sendLock()
             if (res.isSuccess) {
                 lockState = LockLifecycleState.LOCKED
-                addAudit("归队闭锁 01 00 成功")
+                addAudit("归队闭锁成功")
                 showToast("已归队上锁")
             } else {
                 showToast("闭锁失败：${res.exceptionOrNull()?.message}")

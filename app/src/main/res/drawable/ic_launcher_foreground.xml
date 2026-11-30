@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 外圈时间光环 -->
+    <path
+        android:pathData="M54,20A34,34 0 1,1 20,54"
+        android:strokeWidth="3.5"
+        android:strokeColor="#10B981"
+        android:strokeLineCap="round" />
+    <!-- 锁梁 -->
+    <path
+        android:pathData="M41,47V39A13,13 0 0,1 67,39V47"
+        android:strokeWidth="5"
+        android:strokeColor="#EEF2FA"
+        android:strokeLineCap="round" />
+    <!-- 锁体 -->
+    <path
+        android:fillColor="#1E293B"
+        android:strokeWidth="2.5"
+        android:strokeColor="#38BDF8"
+        android:pathData="M34,47H74A5,5 0 0,1 79,52V74A5,5 0 0,1 74,79H34A5,5 0 0,1 29,74V52A5,5 0 0,1 34,47Z" />
+    <!-- 锁孔 -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M54,57A4.5,4.5 0 1,1 53.99,57ZM52,61H56V70H52Z" />
+</vector>

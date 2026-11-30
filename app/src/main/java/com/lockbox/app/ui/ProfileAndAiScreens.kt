@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -141,14 +143,6 @@ fun AiChatScreen(store: AppStateStore, onOpenSettings: () -> Unit, onBack: () ->
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 6.dp)) {
-            listOf("申请加时30分钟", "申请减时30分钟", "申请冻结", "申请开锁").forEach { quick ->
-                OutlinedButton(onClick = { store.sendToAi(quick) }, modifier = Modifier.weight(1f)) {
-                    Text(quick.removePrefix("申请"), fontSize = 10.sp)
-                }
-            }
-        }
-
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(value = input, onValueChange = { input = it }, placeholder = { Text("输入监管申请...") }, modifier = Modifier.weight(1f), singleLine = true)
             Spacer(Modifier.width(8.dp))
@@ -231,13 +225,6 @@ fun BleScanScreen(store: AppStateStore, ble: RealBleLockController, onBack: () -
                     OutlinedButton(onClick = { scope.launch { ble.readBattery() } }) { Text("读电量") }
                     OutlinedButton(onClick = { ble.disconnect() }) { Text("断开") }
                 }
-                if (store.lockState == LockLifecycleState.IDLE && bleState == BleConnectionState.READY) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { scope.launch { ble.sendUnlock() } }, modifier = Modifier.weight(1f)) { Text("测试开锁 (01 06)") }
-                        OutlinedButton(onClick = { scope.launch { ble.sendLock() } }, modifier = Modifier.weight(1f)) { Text("测试复位 (01 00)") }
-                    }
-                }
             }
         }
 
@@ -268,11 +255,75 @@ fun BleScanScreen(store: AppStateStore, ble: RealBleLockController, onBack: () -
 @Composable
 fun GeneralSettingsScreen(store: AppStateStore, onBack: () -> Unit) {
     var minsStr by remember { mutableStateOf(store.focusMinutesSetting.toString()) }
+    var relayUrlStr by remember { mutableStateOf(store.remoteRelayUrl) }
+    var themeEnabled by remember { mutableStateOf(store.customThemeEnabled) }
+    var accentHex by remember { mutableStateOf(store.customAccentHex) }
+    var lock1Hex by remember { mutableStateOf(store.customLockGrad1Hex) }
+    var lock2Hex by remember { mutableStateOf(store.customLockGrad2Hex) }
+    var bgHex by remember { mutableStateOf(store.customBgTintHex) }
     var newQ by remember { mutableStateOf("") }
     var newA by remember { mutableStateOf("") }
 
+    val colorPresets = listOf(
+        Triple("珊瑚粉", "#F43F5E", "#2563EB" to "#0EA5E9"),
+        Triple("翡翠绿", "#10B981", "#059669" to "#0D9488"),
+        Triple("电光蓝", "#38BDF8", "#2563EB" to "#0EA5E9"),
+        Triple("暗夜紫", "#A855F7", "#7E22CE" to "#6366F1"),
+        Triple("琥珀金", "#FBBF24", "#D97706" to "#B45309"),
+        Triple("猩红月", "#E11D48", "#BE123C" to "#881337"),
+    )
+
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 96.dp)) {
-        SubpageTopBar("专注与 QTE 自定义设置", onBack)
+        SubpageTopBar("界面配色、专注与远程设置", onBack)
+
+        Text("界面主题颜色自定义", fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = themeEnabled, onCheckedChange = { themeEnabled = it })
+            Text("启用自定义配色（关闭则随 Boss 动态切换）", fontSize = 12.sp)
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            colorPresets.forEach { (label, acc, grads) ->
+                val bgColor = try { Color(android.graphics.Color.parseColor(acc)) } catch (_: Exception) { Color(0xFFF43F5E) }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(1f).clickable {
+                        themeEnabled = true
+                        accentHex = acc
+                        lock1Hex = grads.first
+                        lock2Hex = grads.second
+                    },
+                ) {
+                    Box(modifier = Modifier.size(28.dp).clip(CircleShape).background(bgColor))
+                    Text(label, fontSize = 9.sp, color = Color(0xFF94A3B8))
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = accentHex, onValueChange = { accentHex = it }, label = { Text("主强调色") }, modifier = Modifier.weight(1f), singleLine = true)
+            OutlinedTextField(value = bgHex, onValueChange = { bgHex = it }, label = { Text("背景色调") }, modifier = Modifier.weight(1f), singleLine = true)
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = lock1Hex, onValueChange = { lock1Hex = it }, label = { Text("锁卡渐变1") }, modifier = Modifier.weight(1f), singleLine = true)
+            OutlinedTextField(value = lock2Hex, onValueChange = { lock2Hex = it }, label = { Text("锁卡渐变2") }, modifier = Modifier.weight(1f), singleLine = true)
+        }
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = { store.saveCustomTheme(themeEnabled, accentHex, lock1Hex, lock2Hex, bgHex) }) { Text("保存界面配色") }
+
+        Spacer(Modifier.height(14.dp))
+        Text("远程控制中转服务器 (Cloudflare Worker URL)", fontWeight = FontWeight.Bold)
+        OutlinedTextField(
+            value = relayUrlStr,
+            onValueChange = { relayUrlStr = it },
+            label = { Text("例如 https://lockbox-relay.xxx.workers.dev") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        Spacer(Modifier.height(6.dp))
+        Button(onClick = { store.saveRemoteRelayUrl(relayUrlStr) }) { Text("保存远程中转地址") }
+
+        Spacer(Modifier.height(14.dp))
         OutlinedTextField(value = minsStr, onValueChange = { minsStr = it.filter { c -> c.isDigit() } }, label = { Text("单次专注时长（分钟）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = store.strictAntiSwitch, onCheckedChange = { store.strictAntiSwitch = it })

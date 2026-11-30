@@ -1,11 +1,14 @@
 package com.lockbox.app.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +16,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,21 +35,27 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -53,9 +66,12 @@ import com.lockbox.app.core.BossThemePalette
 import com.lockbox.app.core.GameCatalog
 import com.lockbox.app.core.LockLifecycleState
 import com.lockbox.app.core.LockMode
+import com.lockbox.app.core.RemotePermissions
 import com.lockbox.app.core.UnlockCodeUtil
+import com.lockbox.app.core.WardenMode
 import com.lockbox.app.core.formatMinutesText
 import com.lockbox.app.data.AppStateStore
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -87,10 +103,6 @@ fun DashboardScreen(
     var showAddSchedule by remember { mutableStateOf(false) }
     var newScheduleText by remember { mutableStateOf("") }
 
-    val bossName = s?.bossName ?: previewBoss.name
-    val hpCur = s?.bossHpCurrent ?: previewBoss.refHp
-    val hpMax = s?.bossHpMax ?: previewBoss.refHp
-    val hpPct = (hpCur.toFloat() / hpMax.coerceAtLeast(1)).coerceIn(0f, 1f)
     val lockedText = formatMinutesText(store.clockAnchor.accumulatedLockedMs / 60_000L)
     val daySchedules = store.schedules[selectedDate].orEmpty()
 
@@ -107,11 +119,17 @@ fun DashboardScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column {
-                Text(store.userName, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-                Text("早上好，愿你今天顺利", fontSize = 12.sp, color = Color(0xFF8B9BB8))
+                Text(store.userName, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                Text("早上好，愿你今天顺利", fontSize = 12.sp, color = Color(0xFF94A3B8))
             }
             Surface(shape = RoundedCornerShape(999.dp), color = Color(0xFF161F33)) {
-                Text("${store.coins} 金币", fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                Text(
+                    "${store.coins} 金币",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFFBBF24),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
             }
         }
 
@@ -137,7 +155,7 @@ fun DashboardScreen(
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
                     Text(fmtDay.format(d), fontWeight = FontWeight.Bold, color = if (active) theme.accent else Color.White)
-                    Text(fmtWeek.format(d).take(2), fontSize = 10.sp, color = Color(0xFF8B9BB8))
+                    Text(fmtWeek.format(d).take(2), fontSize = 10.sp, color = Color(0xFF94A3B8))
                 }
             }
         }
@@ -148,7 +166,7 @@ fun DashboardScreen(
         Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("$selectedDate 日程 (${daySchedules.count { it.done }}/${daySchedules.size})", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("$selectedDate 日程 (${daySchedules.count { it.done }}/${daySchedules.size})", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
                     TextButton(onClick = { showAddSchedule = !showAddSchedule }) { Text("+ 添加日程") }
                 }
                 if (showAddSchedule) {
@@ -156,7 +174,8 @@ fun DashboardScreen(
                         OutlinedTextField(
                             value = newScheduleText,
                             onValueChange = { newScheduleText = it },
-                            placeholder = { Text("输入日程内容") },
+                            placeholder = { Text("输入日程内容", color = Color(0xFF64748B)) },
+                            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
                             modifier = Modifier.weight(1f),
                             singleLine = true,
                         )
@@ -176,7 +195,7 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(item.title, fontSize = 12.sp, color = if (item.done) Color(0xFF8B9BB8) else Color.White)
+                        Text(item.title, fontSize = 12.sp, color = if (item.done) Color(0xFF64748B) else Color.White)
                         if (item.done) {
                             Text("已完成", fontSize = 11.sp, color = Color(0xFF2DD4BF))
                         } else {
@@ -187,33 +206,40 @@ fun DashboardScreen(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
-
-        // 极简 Boss 立绘卡片（点击进详情）
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(160.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(Brush.linearGradient(listOf(theme.bgTint, Color(0xFF0B101D))))
-                .border(1.dp, theme.accent.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
-                .clickable { onOpenBossDetail() }
-                .padding(16.dp),
-        ) {
-            Column(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(s?.mode?.label ?: "待机预览", fontSize = 11.sp, color = theme.accent, fontWeight = FontWeight.Bold)
-                    Text("点击查看详情 ›", fontSize = 11.sp, color = Color(0xFF8B9BB8))
+        // 仅在已上锁时显示 Boss 立绘卡片（未上锁时不显示待机预览）
+        if (s != null) {
+            Spacer(Modifier.height(12.dp))
+            val hpPct = (s.bossHpCurrent.toFloat() / s.bossHpMax.coerceAtLeast(1)).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(160.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Brush.linearGradient(listOf(theme.bgTint, Color(0xFF0B101D))))
+                    .border(1.dp, theme.accent.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
+                    .clickable { onOpenBossDetail() }
+                    .padding(16.dp),
+            ) {
+                Column(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(
+                            if (s.mode == LockMode.ENDLESS) "无尽 · 第 ${s.floor ?: 1} 层" else s.mode.label,
+                            fontSize = 11.sp,
+                            color = theme.accent,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text("点击查看详情 ›", fontSize = 11.sp, color = Color(0xFFCBD5E1))
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(s.bossName, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { hpPct },
+                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
+                        color = theme.accent,
+                        trackColor = Color(0x26FFFFFF),
+                    )
                 }
-                Spacer(Modifier.height(4.dp))
-                Text(bossName, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(
-                    progress = { hpPct },
-                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
-                    color = theme.accent,
-                    trackColor = Color(0x26FFFFFF),
-                )
             }
         }
 
@@ -230,7 +256,7 @@ fun DashboardScreen(
         ) {
             Column {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(if (s != null) "AI 监管锁" else "未上锁", fontSize = 11.sp, color = Color.White.copy(alpha = 0.9f))
+                    Text(s?.wardenMode?.label ?: "未上锁", fontSize = 11.sp, color = Color.White.copy(alpha = 0.9f))
                     Text(store.lockState.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
                 Spacer(Modifier.height(10.dp))
@@ -262,7 +288,12 @@ fun SetupScreen(
     var minutes by remember { mutableIntStateOf(0) }
     var maxLockHoursStr by remember { mutableStateOf("0") }
     var bossSelection by remember { mutableStateOf(previewBossId) }
+    var wardenMode by remember { mutableStateOf(WardenMode.SYSTEM) }
     var allowAiUnlock by remember { mutableStateOf(false) }
+    var remoteAllowTime by remember { mutableStateOf(true) }
+    var remoteAllowFreeze by remember { mutableStateOf(true) }
+    var remoteAllowUnlock by remember { mutableStateOf(true) }
+    var remoteMaxAddStr by remember { mutableStateOf("240") }
 
     val mac by ble.connectedMac.collectAsState()
     val seed4 = remember(mac) { UnlockCodeUtil.generateRandomSeed4() }
@@ -276,7 +307,7 @@ fun SetupScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(bottom = 96.dp),
+            .padding(bottom = 28.dp),
     ) {
         SubpageTopBar("新建锁局", onBack)
 
@@ -287,9 +318,10 @@ fun SetupScreen(
                     onClick = { mode = m },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (sel) MaterialTheme.colorScheme.primary else Color(0xFF1D2842)
+                        containerColor = if (sel) MaterialTheme.colorScheme.primary else Color(0xFF1D2842),
+                        contentColor = Color.White,
                     ),
-                ) { Text(m.label, fontSize = 12.sp) }
+                ) { Text(m.label, fontSize = 12.sp, color = Color.White) }
             }
         }
 
@@ -298,19 +330,40 @@ fun SetupScreen(
         if (mode == LockMode.ENDLESS) {
             Surface(shape = RoundedCornerShape(16.dp), color = Color(0xFF1E1B4B), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    Text("永久无尽模式（无基准时间 / 无最大锁时间）", fontWeight = FontWeight.Bold)
+                    Text("永久无尽模式（无基准时间 / 无最大锁时间）", fontWeight = FontWeight.Bold, color = Color.White)
                     Text("仅可通过 30:1 限时释放券、低电维护或 16 位解锁码开启。", fontSize = 12.sp, color = Color(0xFFC7D2FE))
                 }
             }
         } else {
-            Text("自由选时（年 0~99 / 天 0~364 / 时 0~23 / 分 0~59）", fontSize = 12.sp, color = Color(0xFF8B9BB8))
+            Text("自由选时（上下滑动滚轮选择 年 / 天 / 时 / 分）", fontSize = 12.sp, color = Color(0xFF94A3B8))
             Spacer(Modifier.height(6.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                DurationStepper("年", years, 0..99, { years = it }, Modifier.weight(1f))
-                DurationStepper("天", days, 0..364, { days = it }, Modifier.weight(1f))
-                DurationStepper("时", hours, 0..23, { hours = it }, Modifier.weight(1f))
-                DurationStepper("分", minutes, 0..59, { minutes = it }, Modifier.weight(1f))
+
+            // 真正可滑动的闹钟式四列滚轮选择器
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF0B101D))
+                    .border(1.dp, Color(0xFF26324D), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), RoundedCornerShape(10.dp)),
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    WheelPickerColumn("年", 99, years, { years = it }, Modifier.weight(1f))
+                    WheelPickerColumn("天", 364, days, { days = it }, Modifier.weight(1f))
+                    WheelPickerColumn("时", 23, hours, { hours = it }, Modifier.weight(1f))
+                    WheelPickerColumn("分", 59, minutes, { minutes = it }, Modifier.weight(1f))
+                }
             }
+
             Spacer(Modifier.height(8.dp))
             Text(
                 "基准: ${formatMinutesText(totalMins)} | 纯挂机: ${formatMinutesText(totalHp)} | 积极自律: ${formatMinutesText((totalHp * 60) / 268)}",
@@ -321,7 +374,8 @@ fun SetupScreen(
             OutlinedTextField(
                 value = maxLockHoursStr,
                 onValueChange = { maxLockHoursStr = it.filter { c -> c.isDigit() } },
-                label = { Text("最大锁时间（小时，0 表示无上限叠加）") },
+                label = { Text("最大锁时间（小时，0 表示无上限叠加）", color = Color(0xFF94A3B8)) },
+                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
@@ -329,7 +383,11 @@ fun SetupScreen(
 
         Spacer(Modifier.height(12.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("选择 Boss: ${if (bossSelection == "RANDOM") "随机选取" else GameCatalog.bosses.find { it.id == bossSelection }?.name ?: ""}", fontWeight = FontWeight.Bold)
+            Text(
+                "选择 Boss: ${if (bossSelection == "RANDOM") "随机选取" else GameCatalog.bosses.find { it.id == bossSelection }?.name ?: ""}",
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+            )
             OutlinedButton(onClick = {
                 val rnd = GameCatalog.bosses.random()
                 bossSelection = rnd.id
@@ -337,28 +395,90 @@ fun SetupScreen(
             }) { Text("随机") }
         }
         Spacer(Modifier.height(6.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            GameCatalog.bosses.take(4).forEach { b ->
-                OutlinedButton(
-                    onClick = { bossSelection = b.id; onSelectPreviewBoss(b.id) },
-                    modifier = Modifier.weight(1f),
-                ) { Text(b.name.take(3), fontSize = 10.sp) }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(GameCatalog.bosses) { b ->
+                val sel = bossSelection == b.id
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (sel) b.theme.accent else Color(0xFF161F33),
+                    modifier = Modifier.clickable {
+                        bossSelection = b.id
+                        onSelectPreviewBoss(b.id)
+                    },
+                ) {
+                    Text(
+                        b.name,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
             }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = allowAiUnlock, onCheckedChange = { allowAiUnlock = it })
-            Text("允许 AI 监管在对话中直接开锁", fontSize = 12.sp)
+        Spacer(Modifier.height(10.dp))
+        Text("监管模式选择", fontWeight = FontWeight.Bold, color = Color.White)
+        Spacer(Modifier.height(6.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            WardenMode.entries.forEach { wm ->
+                val sel = wm == wardenMode
+                Button(
+                    onClick = { wardenMode = wm },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (sel) MaterialTheme.colorScheme.primary else Color(0xFF1D2842),
+                        contentColor = Color.White,
+                    ),
+                ) { Text(wm.label, fontSize = 11.sp, color = Color.White) }
+            }
+        }
+
+        when (wardenMode) {
+            WardenMode.SYSTEM -> {
+                Text("纯本地规则引擎运行，无外部干预。", fontSize = 11.sp, color = Color(0xFF94A3B8), modifier = Modifier.padding(vertical = 6.dp))
+            }
+            WardenMode.AI -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = allowAiUnlock, onCheckedChange = { allowAiUnlock = it })
+                    Text("允许 AI 监管在对话中直接开锁", fontSize = 12.sp, color = Color.White)
+                }
+            }
+            WardenMode.REMOTE -> {
+                Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                    Text("远程控制权限白名单（建房后锁定不可改）：", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = remoteAllowTime, onCheckedChange = { remoteAllowTime = it })
+                        Text("允许远程加时/减时", fontSize = 12.sp, color = Color.White)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = remoteAllowFreeze, onCheckedChange = { remoteAllowFreeze = it })
+                        Text("允许远程冻结/解冻", fontSize = 12.sp, color = Color.White)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = remoteAllowUnlock, onCheckedChange = { remoteAllowUnlock = it })
+                        Text("允许远程批准放风/直接开锁", fontSize = 12.sp, color = Color.White)
+                    }
+                    OutlinedTextField(
+                        value = remoteMaxAddStr,
+                        onValueChange = { remoteMaxAddStr = it.filter { c -> c.isDigit() } },
+                        label = { Text("单次远程最大加时（分钟）", color = Color(0xFF94A3B8)) },
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+                }
+            }
         }
 
         Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF0B101D), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp)) {
-                Text("16 位解锁码（直接上锁无需二次确认）：", fontSize = 11.sp, color = Color(0xFF8B9BB8))
+                Text("16 位解锁码（直接上锁无需二次确认）：", fontSize = 11.sp, color = Color(0xFF94A3B8))
                 Text(UnlockCodeUtil.format(unlockCode16), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = Color(0xFF2DD4BF))
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
         Button(
             onClick = {
                 store.startLock(
@@ -366,30 +486,73 @@ fun SetupScreen(
                     totalMinutes = totalMins,
                     maxLockHours = maxLockHoursStr.toLongOrNull() ?: 0L,
                     bossIdOrRandom = bossSelection,
+                    wardenMode = wardenMode,
                     allowAiUnlock = allowAiUnlock,
+                    remotePermissions = RemotePermissions(
+                        allowTimeAdjust = remoteAllowTime,
+                        allowFreeze = remoteAllowFreeze,
+                        allowUnlock = remoteAllowUnlock,
+                        dailyMaxAddMinutes = (remoteMaxAddStr.toIntOrNull() ?: 240).coerceAtLeast(10),
+                    ),
                     unlockCode16 = unlockCode16,
                 )
                 onLocked()
             },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("立即驱动 BLE (01 00) 上锁") }
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+        ) { Text("立即驱动 BLE 上锁", fontWeight = FontWeight.Bold, color = Color.White) }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun DurationStepper(
-    label: String,
-    value: Int,
-    range: IntRange,
-    onChange: (Int) -> Unit,
+private fun WheelPickerColumn(
+    unit: String,
+    maxVal: Int,
+    selectedValue: Int,
+    onValueSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF161F33), modifier = modifier) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(6.dp)) {
-            Text(label, fontSize = 10.sp, color = Color(0xFF8B9BB8))
-            TextButton(onClick = { onChange(if (value >= range.last) range.first else value + 1) }) { Text("+") }
-            Text(value.toString().padStart(2, '0'), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-            TextButton(onClick = { onChange(if (value <= range.first) range.last else value - 1) }) { Text("-") }
+    val itemHeight = 36.dp
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = selectedValue.coerceIn(0, maxVal))
+    val snapFling = rememberSnapFlingBehavior(lazyListState = listState)
+    val scope = rememberCoroutineScope()
+
+    val centerIndex by remember {
+        derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, maxVal) }
+    }
+
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (!listState.isScrollInProgress) {
+            onValueSelected(centerIndex)
+        }
+    }
+
+    LazyColumn(
+        state = listState,
+        flingBehavior = snapFling,
+        contentPadding = PaddingValues(vertical = 36.dp),
+        modifier = modifier.height(108.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        items(maxVal + 1) { index ->
+            val isSel = index == centerIndex
+            Box(
+                modifier = Modifier
+                    .height(itemHeight)
+                    .fillMaxWidth()
+                    .clickable {
+                        onValueSelected(index)
+                        scope.launch { listState.animateScrollToItem(index) }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "${index.toString().padStart(2, '0')}$unit",
+                    fontSize = if (isSel) 15.sp else 12.sp,
+                    fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.Normal,
+                    color = if (isSel) Color.White else Color(0xFF64748B),
+                )
+            }
         }
     }
 }
@@ -398,17 +561,17 @@ private fun DurationStepper(
 fun BossDetailScreen(store: AppStateStore, previewBossId: String, onBack: () -> Unit) {
     val s = store.session
     val boss = GameCatalog.bosses.find { it.id == (s?.bossId ?: previewBossId) } ?: GameCatalog.bosses.first()
-    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 96.dp)) {
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
         SubpageTopBar("Boss 详细信息", onBack)
         Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text(boss.name, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                Text(boss.name, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                 Spacer(Modifier.height(6.dp))
                 Text("当前血量: ${s?.bossHpCurrent ?: boss.refHp} / ${s?.bossHpMax ?: boss.refHp}", color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(8.dp))
-                Text("弱点：${boss.weakness}", fontSize = 12.sp, color = Color(0xFF8B9BB8))
-                Text("机制：${boss.mechanic}", fontSize = 12.sp, color = Color(0xFF8B9BB8))
-                Text("阶段技能：${boss.phaseSkill}", fontSize = 12.sp, color = Color(0xFF8B9BB8))
+                Text("弱点：${boss.weakness}", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                Text("机制：${boss.mechanic}", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                Text("阶段技能：${boss.phaseSkill}", fontSize = 12.sp, color = Color(0xFF94A3B8))
                 Text("击败奖励：荣誉点 +${boss.rewardHonor} · 称号「${boss.titleReward}」", fontSize = 12.sp, color = Color(0xFF2DD4BF))
             }
         }
@@ -420,15 +583,30 @@ fun LockDetailScreen(store: AppStateStore, ble: RealBleLockController, onBack: (
     val s = store.session ?: return
     val battery by ble.batteryLevel.collectAsState()
     var unlockCodeInput by remember { mutableStateOf("") }
+    val clipboard = LocalClipboardManager.current
 
-    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 96.dp)) {
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
         SubpageTopBar("时间锁详情", onBack)
         Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text("状态：${store.lockState.name}", fontWeight = FontWeight.Bold)
-                Text("已锁时长：${formatMinutesText(store.clockAnchor.accumulatedLockedMs / 60_000L)}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-                Text("最大锁时间：${s.maxLockMs?.let { formatMinutesText(it / 60_000L) } ?: "0（无上限叠加）"}", fontSize = 12.sp, color = Color(0xFF8B9BB8))
-                Text("解锁码提示：${s.recoveryHint} | AI 监管开锁：${if (s.allowAiUnlock) "已授权" else "未授权"}", fontSize = 12.sp, color = Color(0xFF8B9BB8))
+                Text("状态：${store.lockState.name} · ${s.wardenMode.label}", fontWeight = FontWeight.Bold, color = Color.White)
+                Text("已锁时长：${formatMinutesText(store.clockAnchor.accumulatedLockedMs / 60_000L)}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                Text("最大锁时间：${s.maxLockMs?.let { formatMinutesText(it / 60_000L) } ?: "0（无上限叠加）"}", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                Text("解锁码提示：${s.recoveryHint}", fontSize = 12.sp, color = Color(0xFF94A3B8))
+            }
+        }
+        if (s.wardenMode == WardenMode.REMOTE) {
+            Spacer(Modifier.height(10.dp))
+            val shareUrl = store.buildRemoteShareUrl()
+            Surface(shape = RoundedCornerShape(16.dp), color = Color(0xFF1E1B4B), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text("远程控制授权信息（发给对方即可控制）", fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(shareUrl, fontSize = 11.sp, color = Color(0xFF38BDF8), modifier = Modifier.padding(vertical = 4.dp))
+                    Button(onClick = {
+                        clipboard.setText(AnnotatedString(shareUrl))
+                        store.showToast("已复制远程控制链接")
+                    }) { Text("复制远程控制链接") }
+                }
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -437,9 +615,9 @@ fun LockDetailScreen(store: AppStateStore, ble: RealBleLockController, onBack: (
                 onClick = { store.executeUnlock("NORMAL") },
                 enabled = store.lockState == LockLifecycleState.UNLOCKABLE,
                 modifier = Modifier.weight(1f),
-            ) { Text("正常通关开锁 (01 06)") }
+            ) { Text("正常通关开锁") }
             if (store.lockState == LockLifecycleState.TEMP_UNLOCKED) {
-                Button(onClick = { store.relockFromTemp() }, modifier = Modifier.weight(1f)) { Text("归队上锁 (01 00)") }
+                Button(onClick = { store.relockFromTemp() }, modifier = Modifier.weight(1f)) { Text("归队上锁") }
             }
         }
         if (battery != null && battery!! < 15) {
@@ -452,7 +630,8 @@ fun LockDetailScreen(store: AppStateStore, ble: RealBleLockController, onBack: (
         OutlinedTextField(
             value = unlockCodeInput,
             onValueChange = { unlockCodeInput = it },
-            label = { Text("输入 16 位解锁码应急强开") },
+            label = { Text("输入 16 位解锁码应急强开", color = Color(0xFF94A3B8)) },
+            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
         )
@@ -461,6 +640,6 @@ fun LockDetailScreen(store: AppStateStore, ble: RealBleLockController, onBack: (
             onClick = { store.executeUnlock("ORPHAN_RECOVERY", unlockCodeInput) },
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
             modifier = Modifier.fillMaxWidth(),
-        ) { Text("解锁码强开 (01 06)") }
+        ) { Text("解锁码强开") }
     }
 }

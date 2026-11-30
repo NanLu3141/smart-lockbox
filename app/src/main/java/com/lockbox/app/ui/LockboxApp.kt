@@ -25,11 +25,13 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -94,7 +96,7 @@ fun LockboxApp(store: AppStateStore, ble: RealBleLockController) {
 
     val activeBoss = GameCatalog.bosses.find { it.id == (store.session?.bossId ?: previewBossId) }
         ?: GameCatalog.bosses.first()
-    val theme: BossThemePalette = activeBoss.theme
+    val theme: BossThemePalette = store.resolveThemePalette(activeBoss.theme)
 
     val bleState by ble.connectionState.collectAsState()
     val battery by ble.batteryLevel.collectAsState()
@@ -105,17 +107,20 @@ fun LockboxApp(store: AppStateStore, ble: RealBleLockController) {
             primary = theme.accent,
             background = Color(0xFF0D1322),
             surface = Color(0xFF161F33),
+            surfaceVariant = Color(0xFF1D2842),
             onPrimary = Color.White,
             onBackground = Color(0xFFEEF2FA),
             onSurface = Color(0xFFEEF2FA),
+            onSurfaceVariant = Color(0xFF94A3B8),
         )
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(theme.bgTint, Color(0xFF0D1322))))
-                .systemBarsPadding()
-        ) {
+        CompositionLocalProvider(LocalContentColor provides Color(0xFFEEF2FA)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(theme.bgTint, Color(0xFF0D1322))))
+                    .systemBarsPadding()
+            ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // 顶部硬件状态条
                 Row(
@@ -177,8 +182,8 @@ fun LockboxApp(store: AppStateStore, ble: RealBleLockController) {
                 }
             }
 
-            // 悬浮胶囊底部导航栏（AI 聊天室自动隐藏防止遮挡）
-            if (subPage != SubPage.AI_CHAT) {
+            // 悬浮胶囊底部导航栏（仅在一级主 Tab 显示，二级页面隐藏防止遮挡）
+            if (subPage == null) {
                 Surface(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -249,6 +254,7 @@ fun LockboxApp(store: AppStateStore, ble: RealBleLockController) {
                     )
                 }
             }
+        }
         }
     }
 }

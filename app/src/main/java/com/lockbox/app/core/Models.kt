@@ -12,6 +12,19 @@ enum class LockMode(val label: String) {
     ENDLESS("无尽"),
 }
 
+enum class WardenMode(val label: String) {
+    SYSTEM("系统模式"),
+    AI("AI 监管"),
+    REMOTE("远程控制"),
+}
+
+data class RemotePermissions(
+    val allowTimeAdjust: Boolean = true,
+    val allowFreeze: Boolean = true,
+    val allowUnlock: Boolean = true,
+    val dailyMaxAddMinutes: Int = 240,
+)
+
 data class BossThemePalette(
     val accent: Color,
     val lockGrad1: Color,
@@ -119,6 +132,10 @@ data class LockSession(
     val baseHours: Double?,
     val maxLockMs: Long?, // null 表示 0（无上限叠加）
     val allowAiUnlock: Boolean,
+    val wardenMode: WardenMode = WardenMode.SYSTEM,
+    val remoteRoomId: String? = null,
+    val remoteControlToken: String? = null,
+    val remotePermissions: RemotePermissions = RemotePermissions(),
     val recoveryHint: String,
     val tempUnlockUntilMs: Long = 0L,
 )
