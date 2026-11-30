@@ -37,6 +37,8 @@ import com.lockbox.app.core.formatMinutesText
 import com.lockbox.app.remote.RemoteCommand
 import com.lockbox.app.remote.RemoteControlClient
 import com.lockbox.app.remote.RemotePolicyGuard
+import com.lockbox.app.service.LockboxKeepAliveService
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -129,6 +131,8 @@ class AppStateStore(
     )
     var aiRecordTable by mutableStateOf(AiWardenRecordTable())
     var aiOnlineState by mutableStateOf("UNCONFIGURED")
+    var keepAliveEnabled by mutableStateOf(false)
+    var shieldNextPenalty by mutableStateOf(false)
 
     var toastMessage by mutableStateOf<String?>(null)
 
@@ -150,6 +154,13 @@ class AppStateStore(
         schedules[today] = listOf(
             ScheduleItem("sch_1", "完成 1 次防切出专注", 25, false)
         )
+        restoreCoreState()
+        if (keepAliveEnabled) {
+            try {
+                LockboxKeepAliveService.start(context)
+            } catch (_: Exception) {
+            }
+        }
         startClockTicker()
     }
 
@@ -190,6 +201,9 @@ class AppStateStore(
                 }
                 if (tickCount % 5 == 0 && s.wardenMode == WardenMode.REMOTE && remoteRelayUrl.isNotBlank()) {
                     syncRemoteControl(s)
+                }
+                if (tickCount % 10 == 0) {
+                    persistCoreState()
                 }
             }
         }
@@ -455,6 +469,7 @@ class AppStateStore(
             )
             lockState = LockLifecycleState.LOCKED
             aiRecordTable = AiWardenRecordTable()
+            persistCoreState()
             addAudit("BLE 闭锁成功！模式=${wardenMode.label}, Boss=${boss.name}")
             showToast("已正式上锁")
         }
@@ -496,6 +511,7 @@ class AppStateStore(
                     diaryEntries[i] = diaryEntries[i].copy(sealed = false)
                 }
                 addAudit("开锁清算完成，+$honorBonus 荣誉点，时间胶囊日记已解封")
+                persistCoreState()
                 showToast("开锁成功！+$honorBonus 荣誉点")
             }
         }
@@ -576,7 +592,16 @@ class AppStateStore(
     }
 
     fun drawFateCard(): FateCard {
-        val card = GameCatalog.fateDeck.random()
+        val totalWeight = GameCatalog.fateDeck.sumOf { it.weight.coerceAtLeast(1) }
+        var roll = (0 until totalWeight).random()
+        var card = GameCatalog.fateDeck.last()
+        for (c in GameCatalog.fateDeck) {
+            roll -= c.weight.coerceAtLeast(1)
+            if (roll < 0) {
+                card = c
+                break
+            }
+        }
         val now = System.currentTimeMillis()
         nowTickMs = now
         if (card.coinsDelta > 0) coins += card.coinsDelta
@@ -641,6 +666,7 @@ class AppStateStore(
         }
         coins += gain
         addAudit("$label：+$gain 金币")
+        persistCoreState()
     }
 
     fun sendToAi(message: String, bribeCoins: Int? = null, bribeGoal: String? = null, bribePlea: String? = null) {
@@ -807,6 +833,13 @@ class AppStateStore(
 
     fun applyBossRegen(amount: Int, reason: String) {
         val s = session ?: return
+        if (shieldNextPenalty) {
+            shieldNextPenalty = false
+            addAudit("免死金牌生效：已抵消本次回血 ($reason)")
+            showToast("免死金牌生效：已抵消本次回血！")
+            persistCoreState()
+            return
+        }
         val cap = (s.bossHpMax * 0.25).toInt()
         val allowed = amount.coerceAtMost((cap - s.totalBossRegenHp).coerceAtLeast(0))
         session = s.copy(
@@ -814,6 +847,230 @@ class AppStateStore(
             totalBossRegenHp = s.totalBossRegenHp + allowed,
         )
         addAudit("$reason：Boss 回血 +$allowed HP")
+        persistCoreState()
+    }
+
+    fun setKeepAliveEnabled(enabled: Boolean) {
+        keepAliveEnabled = enabled
+        try {
+            if (enabled) LockboxKeepAliveService.start(context)
+            else LockboxKeepAliveService.stop(context)
+        } catch (_: Exception) {
+        }
+        persistCoreState()
+        showToast(if (enabled) "后台保活服务已开启" else "后台保活服务已关闭")
+    }
+
+    fun useInventoryItem(itemName: String) {
+        val count = inventory[itemName] ?: 0
+        if (count <= 0) {
+            showToast("背包中没有该道具")
+            return
+        }
+        val remaining = count - 1
+        if (remaining <= 0) inventory.remove(itemName) else inventory[itemName] = remaining
+        when (itemName) {
+            "5 秒透视卡" -> activateXray5s()
+            "强制解冻剂" -> clearFreeze()
+            "临时放风券" -> executeUnlock("TEMP_BREAK")
+            "时间削减券" -> {
+                dealDamage(200, "ITEM", "使用时间削减券")
+                showToast("已使用时间削减券：造成 200 HP 伤害")
+            }
+            "免死金牌" -> {
+                shieldNextPenalty = true
+                addAudit("激活免死金牌：将自动抵消下一次 Boss 回血")
+                showToast("免死金牌已激活，将抵消下次回血！")
+            }
+            "特批请假条" -> {
+                san = (san + 15).coerceAtMost(100)
+                addAudit("使用特批请假条：豁免违规并恢复 +15 SAN")
+                showToast("特批请假条生效：SAN +15")
+            }
+            "免打扰耳塞" -> {
+                addAudit("使用免打扰耳塞：未来 6 小时屏蔽突击点名")
+                showToast("免打扰耳塞已生效（6小时）")
+            }
+            else -> showToast("已使用 $itemName")
+        }
+        persistCoreState()
+    }
+
+    fun persistCoreState() {
+        try {
+            val root = JSONObject().apply {
+                put("lockState", lockState.name)
+                put("coins", coins)
+                put("freeShards", freeShards)
+                put("honorPoints", honorPoints)
+                put("san", san)
+                put("equippedTitle", equippedTitle)
+                put("equippedFrame", equippedFrame)
+                put("loanActive", loanActive)
+                put("shieldNextPenalty", shieldNextPenalty)
+                put("keepAliveEnabled", keepAliveEnabled)
+                put("focusMinutesSetting", focusMinutesSetting)
+                put("strictAntiSwitch", strictAntiSwitch)
+                put("ownedHonorIds", JSONArray(ownedHonorIds))
+                val invObj = JSONObject()
+                inventory.forEach { (k, v) -> invObj.put(k, v) }
+                put("inventory", invObj)
+                put("clockAnchor", JSONObject().apply {
+                    put("bootCount", clockAnchor.bootCount)
+                    put("lastElapsedRealtimeMs", clockAnchor.lastElapsedRealtimeMs)
+                    put("lastWallClockMs", clockAnchor.lastWallClockMs)
+                    put("accumulatedLockedMs", clockAnchor.accumulatedLockedMs)
+                })
+                put("aiRecordTable", JSONObject().apply {
+                    put("unlockRequestCount", aiRecordTable.unlockRequestCount)
+                    put("addTimeCount", aiRecordTable.addTimeCount)
+                    put("addTimeTotalMinutes", aiRecordTable.addTimeTotalMinutes)
+                    put("reduceTimeCount", aiRecordTable.reduceTimeCount)
+                    put("reduceTimeTotalMinutes", aiRecordTable.reduceTimeTotalMinutes)
+                    put("freezeCount", aiRecordTable.freezeCount)
+                    put("freezeTotalMinutes", aiRecordTable.freezeTotalMinutes)
+                    put("rejectCount", aiRecordTable.rejectCount)
+                })
+                val diaArr = JSONArray()
+                diaryEntries.forEach { d ->
+                    diaArr.put(JSONObject().apply {
+                        put("id", d.id)
+                        put("dateText", d.dateText)
+                        put("text", d.text)
+                        put("sealed", d.sealed)
+                    })
+                }
+                put("diaryEntries", diaArr)
+                session?.let { s ->
+                    put("session", JSONObject().apply {
+                        put("sessionId", s.sessionId)
+                        put("mode", s.mode.name)
+                        if (s.floor != null) put("floor", s.floor)
+                        put("wasRandomBoss", s.wasRandomBoss)
+                        put("bossId", s.bossId)
+                        put("bossName", s.bossName)
+                        put("bossWeakness", s.bossWeakness)
+                        put("bossWeaknessType", s.bossWeaknessType)
+                        put("bossWeaknessBonus", s.bossWeaknessBonus)
+                        put("bossHpMax", s.bossHpMax)
+                        put("bossHpCurrent", s.bossHpCurrent)
+                        put("totalBossRegenHp", s.totalBossRegenHp)
+                        put("shieldHp", s.shieldHp)
+                        put("frozenUntilMs", s.frozenUntilMs)
+                        if (s.baseHours != null) put("baseHours", s.baseHours)
+                        if (s.maxLockMs != null) put("maxLockMs", s.maxLockMs)
+                        put("allowAiUnlock", s.allowAiUnlock)
+                        put("wardenMode", s.wardenMode.name)
+                        if (s.remoteRoomId != null) put("remoteRoomId", s.remoteRoomId)
+                        if (s.remoteControlToken != null) put("remoteControlToken", s.remoteControlToken)
+                        put("recoveryHint", s.recoveryHint)
+                        put("fogEnabled", s.fogEnabled)
+                        put("lastIdleCoinBlock", s.lastIdleCoinBlock)
+                    })
+                }
+            }
+            encryptedPrefs.edit().putString("core_state_v1", root.toString()).apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun restoreCoreState() {
+        val raw = encryptedPrefs.getString("core_state_v1", null) ?: return
+        try {
+            val root = JSONObject(raw)
+            lockState = try {
+                LockLifecycleState.valueOf(root.optString("lockState", LockLifecycleState.IDLE.name))
+            } catch (_: Exception) {
+                LockLifecycleState.IDLE
+            }
+            coins = root.optInt("coins", coins)
+            freeShards = root.optInt("freeShards", freeShards)
+            honorPoints = root.optInt("honorPoints", honorPoints)
+            san = root.optInt("san", san)
+            equippedTitle = root.optString("equippedTitle", equippedTitle)
+            equippedFrame = root.optString("equippedFrame", equippedFrame)
+            loanActive = root.optBoolean("loanActive", false)
+            shieldNextPenalty = root.optBoolean("shieldNextPenalty", false)
+            keepAliveEnabled = root.optBoolean("keepAliveEnabled", false)
+            focusMinutesSetting = root.optInt("focusMinutesSetting", 25)
+            strictAntiSwitch = root.optBoolean("strictAntiSwitch", true)
+
+            root.optJSONArray("ownedHonorIds")?.let { arr ->
+                ownedHonorIds.clear()
+                for (i in 0 until arr.length()) ownedHonorIds.add(arr.getString(i))
+            }
+            root.optJSONObject("inventory")?.let { invObj ->
+                inventory.clear()
+                val keys = invObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = invObj.optInt(k, 0)
+                    if (v > 0) inventory[k] = v
+                }
+            }
+            root.optJSONObject("clockAnchor")?.let { ca ->
+                clockAnchor = ClockAnchor(
+                    bootCount = ca.optInt("bootCount", 1),
+                    lastElapsedRealtimeMs = ca.optLong("lastElapsedRealtimeMs", System.currentTimeMillis()),
+                    lastWallClockMs = ca.optLong("lastWallClockMs", System.currentTimeMillis()),
+                    accumulatedLockedMs = ca.optLong("accumulatedLockedMs", 0L),
+                )
+            }
+            root.optJSONObject("aiRecordTable")?.let { rt ->
+                aiRecordTable = AiWardenRecordTable(
+                    unlockRequestCount = rt.optInt("unlockRequestCount", 0),
+                    addTimeCount = rt.optInt("addTimeCount", 0),
+                    addTimeTotalMinutes = rt.optInt("addTimeTotalMinutes", 0),
+                    reduceTimeCount = rt.optInt("reduceTimeCount", 0),
+                    reduceTimeTotalMinutes = rt.optInt("reduceTimeTotalMinutes", 0),
+                    freezeCount = rt.optInt("freezeCount", 0),
+                    freezeTotalMinutes = rt.optInt("freezeTotalMinutes", 0),
+                    rejectCount = rt.optInt("rejectCount", 0),
+                )
+            }
+            root.optJSONArray("diaryEntries")?.let { arr ->
+                diaryEntries.clear()
+                for (i in 0 until arr.length()) {
+                    val d = arr.getJSONObject(i)
+                    diaryEntries.add(
+                        DiaryEntry(
+                            id = d.getString("id"),
+                            dateText = d.getString("dateText"),
+                            text = d.getString("text"),
+                            sealed = d.optBoolean("sealed", true),
+                        )
+                    )
+                }
+            }
+            root.optJSONObject("session")?.let { so ->
+                session = LockSession(
+                    sessionId = so.getString("sessionId"),
+                    mode = LockMode.valueOf(so.optString("mode", LockMode.SOLO.name)),
+                    floor = if (so.has("floor")) so.getInt("floor") else null,
+                    wasRandomBoss = so.optBoolean("wasRandomBoss", false),
+                    bossId = so.getString("bossId"),
+                    bossName = so.getString("bossName"),
+                    bossWeakness = so.optString("bossWeakness", ""),
+                    bossWeaknessType = so.optString("bossWeaknessType", "FOCUS"),
+                    bossWeaknessBonus = so.optDouble("bossWeaknessBonus", 0.3),
+                    bossHpMax = so.getInt("bossHpMax"),
+                    bossHpCurrent = so.getInt("bossHpCurrent"),
+                    totalBossRegenHp = so.optInt("totalBossRegenHp", 0),
+                    shieldHp = so.optInt("shieldHp", 0),
+                    frozenUntilMs = so.optLong("frozenUntilMs", 0L),
+                    baseHours = if (so.has("baseHours")) so.getDouble("baseHours") else null,
+                    maxLockMs = if (so.has("maxLockMs")) so.getLong("maxLockMs") else null,
+                    allowAiUnlock = so.optBoolean("allowAiUnlock", false),
+                    wardenMode = WardenMode.valueOf(so.optString("wardenMode", WardenMode.SYSTEM.name)),
+                    remoteRoomId = if (so.has("remoteRoomId")) so.getString("remoteRoomId") else null,
+                    remoteControlToken = if (so.has("remoteControlToken")) so.getString("remoteControlToken") else null,
+                    recoveryHint = so.optString("recoveryHint", "****"),
+                    fogEnabled = so.optBoolean("fogEnabled", false),
+                    lastIdleCoinBlock = so.optLong("lastIdleCoinBlock", 0L),
+                )
+            }
+        } catch (_: Exception) {
+        }
     }
 
     fun addDiaryEntry(text: String) {

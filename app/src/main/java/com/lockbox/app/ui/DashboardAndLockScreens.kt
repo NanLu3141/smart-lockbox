@@ -169,8 +169,18 @@ fun DashboardScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column {
+                val hourOfDay = remember(store.nowTickMs / 60_000L) {
+                    java.util.Calendar.getInstance().apply { timeInMillis = store.nowTickMs }.get(java.util.Calendar.HOUR_OF_DAY)
+                }
+                val greetingText = when (hourOfDay) {
+                    in 5..10 -> "早上好，愿你今天顺利"
+                    in 11..13 -> "中午好，记得适当休息"
+                    in 14..17 -> "下午好，保持专注节奏"
+                    in 18..22 -> "晚上好，今日自律进展如何"
+                    else -> "夜深了，早点休息别熬夜"
+                }
                 Text(store.userName, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                Text("早上好，愿你今天顺利", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                Text(greetingText, fontSize = 12.sp, color = Color(0xFF94A3B8))
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(shape = RoundedCornerShape(999.dp), color = Color(0xFF161F33)) {
@@ -369,7 +379,7 @@ fun DashboardScreen(
                             Text("已冻结 · 剩余 ${freezeMinsLeft}m", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFE0F2FE))
                         }
                     } else {
-                        Text(store.lockState.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(store.lockState.label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -760,7 +770,7 @@ fun LockDetailScreen(store: AppStateStore, ble: RealBleLockController, onBack: (
 
         Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text("状态：${store.lockState.name} · ${s.wardenMode.label}", fontWeight = FontWeight.Bold, color = Color.White)
+                Text("状态：${store.lockState.label} · ${s.wardenMode.label}", fontWeight = FontWeight.Bold, color = Color.White)
                 if (s.fogEnabled) {
                     Spacer(Modifier.height(4.dp))
                     Text("迷雾模式：已开启（开锁前不可取消）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFA5B4FC))

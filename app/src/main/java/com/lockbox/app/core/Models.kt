@@ -2,8 +2,14 @@ package com.lockbox.app.core
 
 import androidx.compose.ui.graphics.Color
 
-enum class LockLifecycleState {
-    IDLE, VERIFYING_LOCK, LOCKED, TEMP_UNLOCKED, UNLOCKABLE, SETTLED, DESYNC
+enum class LockLifecycleState(val label: String) {
+    IDLE("待机中"),
+    VERIFYING_LOCK("闭锁校验中"),
+    LOCKED("锁定中"),
+    TEMP_UNLOCKED("临时放风"),
+    UNLOCKABLE("可开锁"),
+    SETTLED("已结算"),
+    DESYNC("状态同步中"),
 }
 
 enum class LockMode(val label: String) {

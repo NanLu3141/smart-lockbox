@@ -531,6 +531,13 @@ fun GeneralSettingsScreen(store: AppStateStore, onBack: () -> Unit) {
         }) { Text("+ 添加 QTE 题目") }
 
         Spacer(Modifier.height(16.dp))
+        Text("后台保活服务（默认关闭）", fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = store.keepAliveEnabled, onCheckedChange = { store.setKeepAliveEnabled(it) })
+            Text("开启常驻通知栏保活（远程控制或后台稳定计时时可手动开启）", fontSize = 12.sp)
+        }
+
+        Spacer(Modifier.height(16.dp))
         Text("存储与缓存管理", fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {

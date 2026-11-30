@@ -754,8 +754,31 @@ fun MarketTabScreen(store: AppStateStore) {
                 }
             }
         } else {
-            if (store.inventory.isEmpty()) Text("背包为空", color = Color(0xFF94A3B8))
-            else store.inventory.forEach { (k, v) -> Text("$k x $v", color = Color.White, modifier = Modifier.padding(vertical = 4.dp)) }
+            if (store.inventory.isEmpty()) {
+                Text("背包为空", color = Color(0xFF94A3B8))
+            } else {
+                store.inventory.forEach { (k, v) ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF161F33),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(k, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.sp)
+                                Text("数量：$v", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                            }
+                            Button(onClick = { store.useInventoryItem(k) }) {
+                                Text("使用", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
