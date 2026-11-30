@@ -134,6 +134,7 @@ private fun ProfileMenuRow(title: String, sub: String, onClick: () -> Unit) {
 fun AiChatScreen(store: AppStateStore, onOpenSettings: () -> Unit, onBack: () -> Unit) {
     var input by remember { mutableStateOf("") }
     var showTable by remember { mutableStateOf(true) }
+    var pendingBribeConfirm by remember { mutableStateOf<Pair<String, Int>?>(null) }
     val p = store.activePersona()
     val rec = store.aiRecordTable
     val memCount = store.aiLogs.count {
@@ -287,10 +288,67 @@ fun AiChatScreen(store: AppStateStore, onOpenSettings: () -> Unit, onBack: () ->
             Button(
                 enabled = !store.isAiSending,
                 onClick = {
-                    if (input.isNotBlank()) { store.sendToAi(input); input = "" }
+                    if (input.isNotBlank()) {
+                        val detected = store.detectBribeAmount(input)
+                        if (detected != null) {
+                            pendingBribeConfirm = input to detected
+                        } else {
+                            store.sendToAi(input)
+                            input = ""
+                        }
+                    }
                 },
             ) { Text(if (store.isAiSending) tr("发送中", "發送中", "Sending") else tr("发送", "發送", "Send")) }
         }
+    }
+
+    pendingBribeConfirm?.let { (msgText, amt) ->
+        AlertDialog(
+            onDismissRequest = { pendingBribeConfirm = null },
+            containerColor = Color(0xFF161F33),
+            title = { Text("确认发起金币行贿", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp) },
+            text = {
+                Text(
+                    "检测到你想向 ${p.name} 行贿 $amt 金币（当前余额：${store.coins} 金币）。\n\n是否确认按行贿申请发送？（若不想扣费，可选择「仅作普通对话」）",
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 13.sp,
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    pendingBribeConfirm = null
+                    store.sendToAi(msgText, bribeCoins = amt, bribeGoal = "对话行贿", bribePlea = msgText)
+                    input = ""
+                }) { Text("确认行贿") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = {
+                        pendingBribeConfirm = null
+                        store.sendToAi(msgText, skipBribeDetect = true)
+                        input = ""
+                    }) { Text("仅作普通对话") }
+                    TextButton(onClick = { pendingBribeConfirm = null }) { Text("取消") }
+                }
+            },
+        )
+    }
+
+    store.pendingAiGift?.let { gift ->
+        AlertDialog(
+            onDismissRequest = { },
+            containerColor = Color(0xFF161F33),
+            title = { Text("${gift.wardenName} 赠送了道具", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("获得道具：「${gift.itemName}」", color = Color(0xFF2DD4BF), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("领取后将直接放入你的「商店 → 背包」中。", color = Color(0xFFCBD5E1), fontSize = 12.sp)
+                }
+            },
+            confirmButton = {
+                Button(onClick = { store.claimPendingAiGift() }) { Text("立即领取") }
+            },
+        )
     }
 }
 

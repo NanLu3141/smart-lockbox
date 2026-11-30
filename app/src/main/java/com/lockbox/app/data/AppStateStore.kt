@@ -31,6 +31,7 @@ import com.lockbox.app.core.LockMode
 import com.lockbox.app.core.LockSession
 import com.lockbox.app.core.MarketItem
 import com.lockbox.app.core.MonotonicClockEngine
+import com.lockbox.app.core.PendingAiGift
 import com.lockbox.app.core.QteItem
 import com.lockbox.app.core.ReleaseVoucher
 import com.lockbox.app.core.RemotePermissions
@@ -101,6 +102,10 @@ class AppStateStore(
     var dailyAiRewardCoins by mutableIntStateOf(0)
     var lastAiRewardDate by mutableStateOf("")
     var aiRewardCooldownUntilMs by mutableStateOf(0L)
+    var dailyAiItemCount by mutableIntStateOf(0)
+    var lastAiItemDate by mutableStateOf("")
+    var aiItemCooldownUntilMs by mutableStateOf(0L)
+    var pendingAiGift by mutableStateOf<PendingAiGift?>(null)
     var loanActive by mutableStateOf(false)
     var adrenalineUntilMs by mutableStateOf(0L)
     var adrenalineExtraEarned by mutableIntStateOf(0)
@@ -838,22 +843,30 @@ class AppStateStore(
         persistCoreState()
     }
 
-    fun sendToAi(message: String, bribeCoins: Int? = null, bribeGoal: String? = null, bribePlea: String? = null) {
+    fun detectBribeAmount(message: String): Int? {
+        val intentRegex = Regex("(贿赂|賄賂|行贿|行賄|上交|给你|給你|孝敬|打赏|打賞|红包|紅包|进贡|進貢|bribe|pay|offer|tip|gift)", RegexOption.IGNORE_CASE)
+        val amountRegex1 = Regex("(\\d{1,5})\\s*(?:个|個|枚)?\\s*(?:金币|金幣|币|幣|coins?|gold)", RegexOption.IGNORE_CASE)
+        val amountRegex2 = Regex("(?:贿赂|賄賂|行贿|行賄|上交|给你|給你|孝敬|打赏|打賞|红包|紅包|进贡|進貢|bribe|pay|offer|tip|gift)\\D{0,6}(\\d{1,5})", RegexOption.IGNORE_CASE)
+        return if (intentRegex.containsMatchIn(message)) {
+            (amountRegex1.find(message)?.groupValues?.getOrNull(1)
+                ?: amountRegex2.find(message)?.groupValues?.getOrNull(1))
+                ?.toIntOrNull()?.takeIf { it > 0 }
+        } else null
+    }
+
+    fun sendToAi(
+        message: String,
+        bribeCoins: Int? = null,
+        bribeGoal: String? = null,
+        bribePlea: String? = null,
+        skipBribeDetect: Boolean = false,
+    ) {
         if (isAiSending) {
             showToast("AI 正在思考回复，请稍候")
             return
         }
         ensureDailyCountersReset()
-        val detectedBribe = if (bribeCoins == null) {
-            val intentRegex = Regex("(贿赂|賄賂|行贿|行賄|上交|给你|給你|孝敬|打赏|打賞|红包|紅包|进贡|進貢|bribe|pay|offer|tip|gift)", RegexOption.IGNORE_CASE)
-            val amountRegex1 = Regex("(\\d{1,5})\\s*(?:个|個|枚)?\\s*(?:金币|金幣|币|幣|coins?|gold)", RegexOption.IGNORE_CASE)
-            val amountRegex2 = Regex("(?:贿赂|賄賂|行贿|行賄|上交|给你|給你|孝敬|打赏|打賞|红包|紅包|进贡|進貢|bribe|pay|offer|tip|gift)\\D{0,6}(\\d{1,5})", RegexOption.IGNORE_CASE)
-            if (intentRegex.containsMatchIn(message)) {
-                (amountRegex1.find(message)?.groupValues?.getOrNull(1)
-                    ?: amountRegex2.find(message)?.groupValues?.getOrNull(1))
-                    ?.toIntOrNull()?.takeIf { it > 0 }
-            } else null
-        } else null
+        val detectedBribe = if (bribeCoins == null && !skipBribeDetect) detectBribeAmount(message) else null
         val effectiveBribe = bribeCoins ?: detectedBribe
         if (effectiveBribe != null) {
             if (dailyBribeCount >= 2) {
@@ -1005,6 +1018,30 @@ class AppStateStore(
             showToast("$wardenName 赏赐了 +$granted 金币")
             return
         }
+        if (dec.action == "reward_item") {
+            val today = todayDateKey()
+            if (lastAiItemDate != today) {
+                lastAiItemDate = today
+                dailyAiItemCount = 0
+            }
+            val now = System.currentTimeMillis()
+            if (now < aiItemCooldownUntilMs) {
+                val minsLeft = ((aiItemCooldownUntilMs - now) / 60_000L).coerceAtLeast(1L)
+                appendAiLog(AiChatLog(isUser = false, text = "系统防刷：AI 赠礼冷却中（剩余 $minsLeft 分钟）", sourceTag = "EVENT", timeText = nowTime()))
+                return
+            }
+            if (dailyAiItemCount >= 2) {
+                appendAiLog(AiChatLog(isUser = false, text = "系统防刷：今日 AI 赠送道具次数已达上限 (2/2)", sourceTag = "EVENT", timeText = nowTime()))
+                return
+            }
+            val itemName = dec.itemName.ifBlank { "5 秒透视卡" }
+            dailyAiItemCount++
+            aiItemCooldownUntilMs = now + 30 * 60_000L
+            persistCoreState()
+            appendAiLog(AiChatLog(isUser = false, text = "$wardenName 赠送了你道具「$itemName」（请在弹窗领取）", sourceTag = "EVENT", timeText = nowTime()))
+            pendingAiGift = PendingAiGift(wardenName = wardenName, itemName = itemName, reason = dec.reply)
+            return
+        }
         val s = session ?: return
         when (dec.action) {
             "add_time" -> {
@@ -1118,6 +1155,16 @@ class AppStateStore(
                 }
             }
         }
+    }
+
+    fun claimPendingAiGift() {
+        val gift = pendingAiGift ?: return
+        inventory[gift.itemName] = (inventory[gift.itemName] ?: 0) + 1
+        pendingAiGift = null
+        appendAiLog(AiChatLog(isUser = false, text = "已领取「${gift.itemName}」并放入背包", sourceTag = "EVENT", timeText = nowTime()))
+        addAudit("领取 AI 赠送道具：${gift.itemName}")
+        persistCoreState()
+        showToast("已领取道具：${gift.itemName}")
     }
 
     fun applyBossRegen(amount: Int, reason: String) {
@@ -1374,6 +1421,9 @@ class AppStateStore(
                 put("dailyAiRewardCoins", dailyAiRewardCoins)
                 put("lastAiRewardDate", lastAiRewardDate)
                 put("aiRewardCooldownUntilMs", aiRewardCooldownUntilMs)
+                put("dailyAiItemCount", dailyAiItemCount)
+                put("lastAiItemDate", lastAiItemDate)
+                put("aiItemCooldownUntilMs", aiItemCooldownUntilMs)
                 put("activePersonaId", activePersonaId)
                 val personaArr = JSONArray()
                 personas.forEach { per ->
@@ -1531,6 +1581,9 @@ class AppStateStore(
             dailyAiRewardCoins = root.optInt("dailyAiRewardCoins", 0)
             lastAiRewardDate = root.optString("lastAiRewardDate", "")
             aiRewardCooldownUntilMs = root.optLong("aiRewardCooldownUntilMs", 0L)
+            dailyAiItemCount = root.optInt("dailyAiItemCount", 0)
+            lastAiItemDate = root.optString("lastAiItemDate", "")
+            aiItemCooldownUntilMs = root.optLong("aiItemCooldownUntilMs", 0L)
             activePersonaId = root.optString("activePersonaId", activePersonaId)
             root.optJSONArray("personas")?.let { arr ->
                 if (arr.length() > 0) {

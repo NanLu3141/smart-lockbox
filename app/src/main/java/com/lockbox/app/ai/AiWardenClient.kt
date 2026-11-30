@@ -24,6 +24,7 @@ data class AiDecision(
     val bribeDecision: String = "",
     val bribeCounterCoins: Int = 0,
     val bribeExecution: String = "",
+    val itemName: String = "",
     val intercepted: Boolean = false,
     val interceptReason: String? = null,
 )
@@ -31,18 +32,22 @@ data class AiDecision(
 object LocalPolicyGuard {
     private val allowed = setOf(
         "none", "add_time", "reduce_time", "freeze_lock", "unfreeze_lock",
-        "unlock_now", "approve_temp_unlock", "reject_request", "respond_bribe", "reward_coins"
+        "unlock_now", "approve_temp_unlock", "reject_request", "respond_bribe", "reward_coins", "reward_item"
+    )
+    private val giftableItems = setOf(
+        "5 秒透视卡", "临时放风券", "免打扰耳塞", "强制解冻剂", "免死金牌", "时间削减券", "特批请假条"
     )
 
     fun validateAndClamp(raw: AiDecision, session: LockSession?): AiDecision {
         var action = if (raw.action in allowed) raw.action else "none"
         var minutes = raw.minutes
         var clampedCoins = raw.coins.coerceAtLeast(0)
+        var resolvedItem = raw.itemName.trim()
         var intercepted = false
         var reason: String? = null
 
         if (session == null) {
-            if (action != "none" && action != "reward_coins") {
+            if (action != "none" && action != "reward_coins" && action != "reward_item") {
                 intercepted = true
                 reason = "未在锁局中，拦截控制动作"
                 action = "none"
@@ -90,9 +95,24 @@ object LocalPolicyGuard {
                 reason = "AI 单次赏赐金币上限为 30，已钳位"
             }
             clampedCoins = clampedCoins.coerceIn(1, 30)
+        } else if (action == "reward_item") {
+            if (resolvedItem.isBlank()) {
+                action = "none"
+                intercepted = true
+                reason = "AI 赠送道具名称为空，已拦截"
+            } else if (resolvedItem !in giftableItems) {
+                resolvedItem = "5 秒透视卡"
+            }
         }
 
-        return raw.copy(action = action, minutes = minutes, coins = clampedCoins, intercepted = intercepted, interceptReason = reason)
+        return raw.copy(
+            action = action,
+            minutes = minutes,
+            coins = clampedCoins,
+            itemName = resolvedItem,
+            intercepted = intercepted,
+            interceptReason = reason,
+        )
     }
 }
 
@@ -218,8 +238,8 @@ class AiWardenClient {
             AppLanguage.EN -> "English reply"
         }
         val layer1 = """你是智能蓝牙锁盒App中的「AI典狱长」。严格只输出纯 JSON 对象（不要 markdown 代码块）：
-{"reply":"$replyLangHint","action":"none|add_time|reduce_time|freeze_lock|unfreeze_lock|unlock_now|approve_temp_unlock|reject_request|respond_bribe|reward_coins","params":{"minutes":30,"coins":0,"bribeDecision":"ACCEPT|COUNTER_OFFER|REJECT","bribeCounterCoins":0,"bribeExecution":"CLEAR_LAST_HEAL|DEFROST|TEMP_UNLOCK_15M|SKIP_QTE"}}
-说明：仅当对用户表现真心满意/高兴时可使用 reward_coins 赏赐 5~30 金币（params.coins）；respond_bribe 时请在 params.coins 回填对方行贿金币数。"""
+{"reply":"$replyLangHint","action":"none|add_time|reduce_time|freeze_lock|unfreeze_lock|unlock_now|approve_temp_unlock|reject_request|respond_bribe|reward_coins|reward_item","params":{"minutes":30,"coins":0,"itemName":"","bribeDecision":"ACCEPT|COUNTER_OFFER|REJECT","bribeCounterCoins":0,"bribeExecution":"CLEAR_LAST_HEAL|DEFROST|TEMP_UNLOCK_15M|SKIP_QTE"}}
+说明：仅当对用户表现真心满意/高兴时可使用 reward_coins 赏赐 5~30 金币（params.coins），或使用 reward_item 赠送 1 个道具（params.itemName 仅限：5 秒透视卡、临时放风券、免打扰耳塞、强制解冻剂、免死金牌、时间削减券、特批请假条）；respond_bribe 时请在 params.coins 回填对方行贿金币数。"""
 
         val layer2 = """【人设】名称=${persona.name}, 称呼=${persona.userNickname}, 性格=${persona.personalityTraits}, 背景=${persona.backstory}, 严苛=${persona.strictness}, 贪婪=${persona.greediness}, 提示词=${persona.customSystemPrompt}"""
         val layer3 = """【实时上下文】用户=$userName, 状态=$lockStateName, Boss=${session?.bossName ?: "无"}(${session?.bossHpCurrent ?: 0}/${session?.bossHpMax ?: 0}), 允许AI开锁=${session?.allowAiUnlock ?: false}, 金币=$coins, 今日贿赂=$dailyBribeCount/2. ${
@@ -281,19 +301,32 @@ class AiWardenClient {
                 } else {
                     rawContent
                 }
-                val obj = JSONObject(content)
-                val params = obj.optJSONObject("params") ?: JSONObject()
-                val rawDecision = AiDecision(
-                    sourceTag = "LIVE_API",
-                    reply = obj.optString("reply", "……"),
-                    action = obj.optString("action", "none"),
-                    minutes = params.optInt("minutes", 30),
-                    coins = params.optInt("coins", 0),
-                    bribeDecision = params.optString("bribeDecision", ""),
-                    bribeCounterCoins = params.optInt("bribeCounterCoins", 0),
-                    bribeExecution = params.optString("bribeExecution", ""),
-                )
-                LocalPolicyGuard.validateAndClamp(rawDecision, session)
+                val obj = try {
+                    JSONObject(content)
+                } catch (_: Exception) {
+                    null
+                }
+                if (obj == null) {
+                    AiDecision(
+                        sourceTag = "LIVE_API",
+                        reply = rawContent.ifBlank { "……" },
+                        action = "none",
+                    )
+                } else {
+                    val params = obj.optJSONObject("params") ?: JSONObject()
+                    val rawDecision = AiDecision(
+                        sourceTag = "LIVE_API",
+                        reply = obj.optString("reply", "……"),
+                        action = obj.optString("action", "none"),
+                        minutes = params.optInt("minutes", 30),
+                        coins = params.optInt("coins", 0),
+                        bribeDecision = params.optString("bribeDecision", ""),
+                        bribeCounterCoins = params.optInt("bribeCounterCoins", 0),
+                        bribeExecution = params.optString("bribeExecution", ""),
+                        itemName = params.optString("itemName", "").trim(),
+                    )
+                    LocalPolicyGuard.validateAndClamp(rawDecision, session)
+                }
             }
         } catch (e: Exception) {
             AiDecision(

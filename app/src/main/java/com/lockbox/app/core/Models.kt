@@ -130,6 +130,12 @@ data class AiChatLog(
     val timestampMs: Long = System.currentTimeMillis(),
 )
 
+data class PendingAiGift(
+    val wardenName: String,
+    val itemName: String,
+    val reason: String,
+)
+
 data class AiWardenRecordTable(
     val unlockRequestCount: Int = 0,
     val addTimeCount: Int = 0,
