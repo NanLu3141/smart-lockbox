@@ -86,15 +86,15 @@ import java.util.Date
 import java.util.Locale
 
 fun bossDrawableRes(bossId: String): Int = when (bossId) {
-    "boss_01" -> R.drawable.boss_01
-    "boss_02" -> R.drawable.boss_02
-    "boss_03" -> R.drawable.boss_03
-    "boss_04" -> R.drawable.boss_04
-    "boss_05" -> R.drawable.boss_05
-    "boss_06" -> R.drawable.boss_06
-    "boss_07" -> R.drawable.boss_07
-    "boss_08" -> R.drawable.boss_08
-    "boss_09" -> R.drawable.boss_09
+    "boss_01", "mob_01", "mob_07" -> R.drawable.boss_01
+    "boss_02", "mob_02" -> R.drawable.boss_02
+    "boss_03", "mob_03" -> R.drawable.boss_03
+    "boss_04", "mob_04" -> R.drawable.boss_04
+    "boss_05", "mob_05" -> R.drawable.boss_05
+    "boss_06", "mob_09" -> R.drawable.boss_06
+    "boss_07", "mob_06" -> R.drawable.boss_07
+    "boss_08", "mob_08" -> R.drawable.boss_08
+    "boss_09", "mob_10" -> R.drawable.boss_09
     else -> R.drawable.boss_01
 }
 
@@ -321,7 +321,9 @@ fun DashboardScreen(
                         )
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text(s.bossName, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    val enemyInfo = GameCatalog.findEnemy(s.bossId)
+                    val roleTag = if (enemyInfo.isMob) "小怪" else "Boss"
+                    Text("[$roleTag] ${s.bossName}", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                     Spacer(Modifier.height(8.dp))
                     LinearProgressIndicator(
                         progress = { hpPct },
@@ -515,20 +517,22 @@ fun SetupScreen(
 
         Spacer(Modifier.height(12.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            val selEnemy = if (bossSelection == "RANDOM") null else GameCatalog.findEnemy(bossSelection)
             Text(
-                "选择 Boss: ${if (bossSelection == "RANDOM") "随机选取" else GameCatalog.bosses.find { it.id == bossSelection }?.name ?: ""}",
+                "选择挑战目标: ${if (selEnemy == null) "随机选取" else "${if (selEnemy.isMob) "小怪" else "Boss"} · ${selEnemy.name}"}",
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
             )
             OutlinedButton(onClick = {
-                val rnd = GameCatalog.bosses.random()
+                val pool = if (mode != LockMode.ENDLESS && totalMins < 24 * 60L) GameCatalog.mobs else GameCatalog.allEnemies
+                val rnd = pool.random()
                 bossSelection = rnd.id
                 onSelectPreviewBoss(rnd.id)
             }) { Text("随机") }
         }
         Spacer(Modifier.height(6.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(GameCatalog.bosses) { b ->
+            items(GameCatalog.allEnemies) { b ->
                 val sel = bossSelection == b.id
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -539,7 +543,7 @@ fun SetupScreen(
                     },
                 ) {
                     Text(
-                        b.name,
+                        "${if (b.isMob) "小怪" else "Boss"} · ${b.name}",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White,
@@ -708,9 +712,9 @@ private fun WheelPickerColumn(
 @Composable
 fun BossDetailScreen(store: AppStateStore, previewBossId: String, onBack: () -> Unit) {
     val s = store.session
-    val boss = GameCatalog.bosses.find { it.id == (s?.bossId ?: previewBossId) } ?: GameCatalog.bosses.first()
+    val boss = GameCatalog.findEnemy(s?.bossId ?: previewBossId)
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
-        SubpageTopBar("Boss 详细信息", onBack)
+        SubpageTopBar(if (boss.isMob) "小怪详细信息" else "Boss 详细信息", onBack)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -730,7 +734,12 @@ fun BossDetailScreen(store: AppStateStore, previewBossId: String, onBack: () -> 
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE60B101D)))),
             )
             Column(modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-                Text(boss.name, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                Text(
+                    "${if (boss.isMob) "[小怪]" else "[Boss]"} ${boss.name}",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White,
+                )
                 val hpLabel = if (s != null && store.isFogActive()) {
                     "当前血量: ???（迷雾中）"
                 } else {
@@ -743,8 +752,16 @@ fun BossDetailScreen(store: AppStateStore, previewBossId: String, onBack: () -> 
         Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("弱点：${boss.weakness}", fontSize = 12.sp, color = Color(0xFF94A3B8))
-                Text("机制：${boss.mechanic}", fontSize = 12.sp, color = Color(0xFF94A3B8))
-                Text("阶段技能：${boss.phaseSkill}", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                if (boss.hasActiveMechanic) {
+                    if (boss.mechanic.isNotBlank()) Text("机制：${boss.mechanic}", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                    if (boss.phaseSkill.isNotBlank()) Text("阶段技能：${boss.phaseSkill}", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                } else {
+                    Text(
+                        "类型：${if (boss.isMob) "小怪" else "首领"} · 纯血量挑战（无额外特殊机制）",
+                        fontSize = 12.sp,
+                        color = Color(0xFF94A3B8),
+                    )
+                }
                 Text("击败奖励：荣誉点 +${boss.rewardHonor} · 称号「${boss.titleReward}」", fontSize = 12.sp, color = Color(0xFF2DD4BF))
             }
         }

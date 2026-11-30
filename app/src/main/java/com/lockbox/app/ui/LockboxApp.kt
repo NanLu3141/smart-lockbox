@@ -74,7 +74,7 @@ enum class SubPage {
 fun LockboxApp(store: AppStateStore, ble: RealBleLockController) {
     var currentTab by remember { mutableStateOf(MainTab.DASHBOARD) }
     var subPage by remember { mutableStateOf<SubPage?>(null) }
-    var previewBossId by remember { mutableStateOf("boss_01") }
+    var previewBossId by remember { mutableStateOf("mob_01") }
 
     val requiredPermissions = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -107,8 +107,7 @@ fun LockboxApp(store: AppStateStore, ble: RealBleLockController) {
         }
     }
 
-    val activeBoss = GameCatalog.bosses.find { it.id == (store.session?.bossId ?: previewBossId) }
-        ?: GameCatalog.bosses.first()
+    val activeBoss = GameCatalog.findEnemy(store.session?.bossId ?: previewBossId)
     val theme: BossThemePalette = store.resolveThemePalette(activeBoss.theme)
 
     val bleState by ble.connectionState.collectAsState()

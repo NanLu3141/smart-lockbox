@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +71,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.lockbox.app.BuildConfig
 import com.lockbox.app.core.FateCard
+import com.lockbox.app.core.KaoyanWordBank
 import com.lockbox.app.core.GameCatalog
 import com.lockbox.app.core.LockLifecycleState
 import com.lockbox.app.core.LockMode
@@ -513,11 +515,15 @@ fun RouletteScreen(store: AppStateStore, onBack: () -> Unit) {
 @Composable
 fun BombDefuseScreen(store: AppStateStore, onBack: () -> Unit) {
     val useKaoyan = BuildConfig.ENABLE_KAOYAN_VOCAB
+    val context = LocalContext.current
+    val wordPool = remember(useKaoyan) {
+        if (useKaoyan) KaoyanWordBank.loadFromAssets(context) else emptyList()
+    }
 
     fun nextQuestion(): Triple<String, String, List<String>> {
-        if (useKaoyan) {
-            val target = GameCatalog.kaoyanWords.random()
-            val distractors = GameCatalog.kaoyanWords.filter { it.word != target.word }.shuffled().take(3).map { it.meaning }
+        if (useKaoyan && wordPool.size >= 4) {
+            val target = wordPool.random()
+            val distractors = wordPool.filter { it.word != target.word }.shuffled().take(3).map { it.meaning }
             val options = (distractors + target.meaning).shuffled()
             return Triple(target.word, target.meaning, options)
         } else {

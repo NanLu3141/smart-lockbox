@@ -180,6 +180,7 @@ class AiWardenClient {
         bribePlea: String? = null,
         history: List<AiChatLog> = emptyList(),
         recordTable: AiWardenRecordTable = AiWardenRecordTable(),
+        longTermMemories: List<String> = emptyList(),
     ): AiDecision = withContext(Dispatchers.IO) {
         if (baseUrl.isBlank() || apiKey.isBlank() || model.isBlank()) {
             return@withContext AiDecision(
@@ -211,13 +212,17 @@ class AiWardenClient {
             else "【用户消息】$userMessage"
         }"""
 
+        val longTermBlock = if (longTermMemories.isNotEmpty()) {
+            "\n\n【长期记忆（永久生效）】\n" + longTermMemories.joinToString("\n") { "- $it" }
+        } else ""
+
         val url = normalizeChatUrl(baseUrl)
 
         val bodyJson = JSONObject().apply {
             put("model", model.trim())
             put("temperature", 0.9)
             put("messages", JSONArray().apply {
-                put(JSONObject().put("role", "system").put("content", "$coreProtocol\n\n$layer1\n$layer2"))
+                put(JSONObject().put("role", "system").put("content", "$coreProtocol\n\n$layer1\n$layer2$longTermBlock"))
                 history
                     .filter {
                         it.sourceTag != "SYSTEM" &&

@@ -130,6 +130,7 @@ class AppStateStore(
         )
     )
     var aiRecordTable by mutableStateOf(AiWardenRecordTable())
+    val aiLongTermMemories = mutableStateListOf<String>()
     var aiOnlineState by mutableStateOf("UNCONFIGURED")
     var keepAliveEnabled by mutableStateOf(false)
     var shieldNextPenalty by mutableStateOf(false)
@@ -155,6 +156,9 @@ class AppStateStore(
             ScheduleItem("sch_1", "完成 1 次防切出专注", 25, false)
         )
         restoreCoreState()
+        restoreAiChatLogs()
+        restoreLongTermMemories()
+        restoreGameHistory()
         if (keepAliveEnabled) {
             try {
                 LockboxKeepAliveService.start(context)
@@ -289,6 +293,14 @@ class AppStateStore(
                 FileOutputStream(outFile).use { fos ->
                     scaled.compress(Bitmap.CompressFormat.JPEG, 85, fos)
                 }
+                if (scaled != cropped) scaled.recycle()
+                if (cropped != bmp) cropped.recycle()
+                bmp.recycle()
+                userAvatarPath?.let { oldPath ->
+                    if (oldPath != outFile.absolutePath) {
+                        try { File(oldPath).delete() } catch (_: Exception) { }
+                    }
+                }
                 userAvatarPath = outFile.absolutePath
                 encryptedPrefs.edit().putString("user_avatar_path", userAvatarPath).apply()
                 showToast("头像已更新")
@@ -397,6 +409,7 @@ class AppStateStore(
     fun updatePersona(updated: AiPersona) {
         val idx = personas.indexOfFirst { it.personaId == updated.personaId }
         if (idx >= 0) personas[idx] = updated
+        persistCoreState()
         showToast("AI 人设已保存")
     }
 
@@ -409,6 +422,7 @@ class AppStateStore(
         )
         personas.add(copy)
         activePersonaId = copy.personaId
+        persistCoreState()
         showToast("已克隆人设")
     }
 
@@ -431,11 +445,14 @@ class AppStateStore(
                 showToast("BLE 闭锁失败：${bleRes.exceptionOrNull()?.message ?: "请先连接 KS-CB 设备"}")
                 return@launch
             }
-            val wasRandom = bossIdOrRandom == "RANDOM"
-            val boss = if (wasRandom) GameCatalog.bosses.random()
-            else GameCatalog.bosses.find { it.id == bossIdOrRandom } ?: GameCatalog.bosses.first()
-
             val isEndless = mode == LockMode.ENDLESS
+            val wasRandom = bossIdOrRandom == "RANDOM"
+            val boss = if (wasRandom) {
+                if (!isEndless && totalMinutes < 24 * 60L) GameCatalog.mobs.random()
+                else GameCatalog.allEnemies.random()
+            } else {
+                GameCatalog.findEnemy(bossIdOrRandom)
+            }
             val hpMax = if (isEndless) boss.refHp.coerceAtMost(144_000)
             else ((totalMinutes.coerceAtLeast(5) / 60.0) * 200).toInt().coerceAtLeast(20)
 
@@ -561,11 +578,19 @@ class AppStateStore(
         val s = session ?: return
         if (lockState != LockLifecycleState.LOCKED) return
         val bonus = if (s.bossWeaknessType == slotType) s.bossWeaknessBonus else 0.0
-        val dmg = (baseDmg * comboMultiplier * (1.0 + bonus)).toInt()
+        val durationScale = if (s.baseHours != null && s.baseHours < 24.0) {
+            (s.baseHours / 24.0).coerceIn(0.12, 1.0)
+        } else 1.0
+        var dmg = (baseDmg * durationScale * comboMultiplier * (1.0 + bonus)).toInt().coerceAtLeast(1)
+        if (slotType != "ITEM" && s.baseHours != null && s.baseHours < 24.0) {
+            val singleHitCap = (s.bossHpMax * 0.20).toInt().coerceAtLeast(10)
+            dmg = dmg.coerceAtMost(singleHitCap)
+        }
         val newHp = (s.bossHpCurrent - dmg).coerceAtLeast(0)
         session = s.copy(bossHpCurrent = newHp)
         addAudit("[$label] 造成 $dmg HP 伤害")
         if (newHp == 0) handleBossDefeated()
+        persistCoreState()
     }
 
     fun isFrozenActive(): Boolean = (session?.frozenUntilMs ?: 0L) > nowTickMs
@@ -646,6 +671,7 @@ class AppStateStore(
         val entry = "[${nowTime()}] [${card.rarity}] ${card.name} · ${card.desc}"
         fateHistory.add(0, entry)
         while (fateHistory.size > 10) fateHistory.removeAt(fateHistory.lastIndex)
+        persistGameHistory()
         return card
     }
 
@@ -654,6 +680,7 @@ class AppStateStore(
         rouletteHistory.add(0, entry)
         while (rouletteHistory.size > 10) rouletteHistory.removeAt(rouletteHistory.lastIndex)
         addAudit("贪婪轮盘：$summary")
+        persistGameHistory()
     }
 
     fun awardCoins(base: Int, label: String) {
@@ -676,7 +703,7 @@ class AppStateStore(
         if (unlockKeywords.any { userText.contains(it) }) {
             aiRecordTable = aiRecordTable.copy(unlockRequestCount = aiRecordTable.unlockRequestCount + 1)
         }
-        aiLogs.add(AiChatLog(isUser = true, text = userText, sourceTag = "已发送", timeText = nowTime()))
+        appendAiLog(AiChatLog(isUser = true, text = userText, sourceTag = "已发送", timeText = nowTime()))
 
         scope.launch {
             val dec = aiClient.requestDecision(
@@ -695,12 +722,13 @@ class AppStateStore(
                 bribePlea = bribePlea,
                 history = historySnapshot,
                 recordTable = aiRecordTable,
+                longTermMemories = aiLongTermMemories.toList(),
             )
             val cleanTag = if (dec.sourceTag == "LIVE_API") "在线" else "离线"
-            aiLogs.add(AiChatLog(isUser = false, text = dec.reply, sourceTag = cleanTag, timeText = nowTime()))
+            appendAiLog(AiChatLog(isUser = false, text = dec.reply, sourceTag = cleanTag, timeText = nowTime()))
             aiOnlineState = if (dec.sourceTag == "LIVE_API") "ONLINE" else "OFFLINE"
             if (dec.intercepted && !dec.interceptReason.isNullOrBlank()) {
-                aiLogs.add(AiChatLog(isUser = false, text = "系统风控：${dec.interceptReason}", sourceTag = "EVENT", timeText = nowTime()))
+                appendAiLog(AiChatLog(isUser = false, text = "系统风控：${dec.interceptReason}", sourceTag = "EVENT", timeText = nowTime()))
             }
             applyAiDecision(dec, bribeCoins ?: 0)
         }
@@ -720,10 +748,10 @@ class AppStateStore(
 
     fun clearAiChatLogs() {
         aiLogs.clear()
-        aiLogs.add(
+        appendAiLog(
             AiChatLog(
                 isUser = false,
-                text = "对话记录已清理，上下文记忆已重置（本局监管档案表保留）。",
+                text = "对话记录已清理，上下文记忆已重置（本局监管档案表与长期记忆保留）。",
                 sourceTag = "SYSTEM",
                 timeText = nowTime(),
             )
@@ -752,6 +780,10 @@ class AppStateStore(
         auditLogs.clear()
         fateHistory.clear()
         rouletteHistory.clear()
+        try {
+            File(context.filesDir, "game_history.json").delete()
+        } catch (_: Exception) {
+        }
         val freedKb = (freedBytes / 1024L).coerceAtLeast(0L)
         showToast("已清除缓存与历史日志（释放 ${freedKb} KB）")
     }
@@ -772,7 +804,7 @@ class AppStateStore(
                     addTimeCount = aiRecordTable.addTimeCount + 1,
                     addTimeTotalMinutes = aiRecordTable.addTimeTotalMinutes + dec.minutes,
                 )
-                aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 为你加时了 ${dec.minutes} 分钟（Boss +$hp HP）", sourceTag = "EVENT", timeText = nowTime()))
+                appendAiLog(AiChatLog(isUser = false, text = "$wardenName 为你加时了 ${dec.minutes} 分钟（Boss +$hp HP）", sourceTag = "EVENT", timeText = nowTime()))
                 addAudit("AI 监管加时 ${dec.minutes} 分钟 (+$hp HP)")
                 showToast("AI 监管已加时 ${dec.minutes} 分钟")
             }
@@ -783,7 +815,7 @@ class AppStateStore(
                     reduceTimeCount = aiRecordTable.reduceTimeCount + 1,
                     reduceTimeTotalMinutes = aiRecordTable.reduceTimeTotalMinutes + dec.minutes,
                 )
-                aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 为你减时了 ${dec.minutes} 分钟（Boss -$hp HP）", sourceTag = "EVENT", timeText = nowTime()))
+                appendAiLog(AiChatLog(isUser = false, text = "$wardenName 为你减时了 ${dec.minutes} 分钟（Boss -$hp HP）", sourceTag = "EVENT", timeText = nowTime()))
                 if (session?.bossHpCurrent == 0) handleBossDefeated()
             }
             "freeze_lock" -> {
@@ -793,39 +825,39 @@ class AppStateStore(
                     freezeCount = aiRecordTable.freezeCount + 1,
                     freezeTotalMinutes = aiRecordTable.freezeTotalMinutes + dec.minutes,
                 )
-                aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 冻结了时间锁 ${dec.minutes} 分钟", sourceTag = "EVENT", timeText = nowTime()))
+                appendAiLog(AiChatLog(isUser = false, text = "$wardenName 冻结了时间锁 ${dec.minutes} 分钟", sourceTag = "EVENT", timeText = nowTime()))
                 addAudit("AI 监管冻结 ${dec.minutes} 分钟")
                 showToast("AI 监管已冻结 ${dec.minutes} 分钟")
             }
             "unfreeze_lock" -> {
                 session = s.copy(frozenUntilMs = 0L)
-                aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 解除了时间锁冻结", sourceTag = "EVENT", timeText = nowTime()))
+                appendAiLog(AiChatLog(isUser = false, text = "$wardenName 解除了时间锁冻结", sourceTag = "EVENT", timeText = nowTime()))
             }
             "unlock_now" -> {
-                aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 批准了立即开锁", sourceTag = "EVENT", timeText = nowTime()))
+                appendAiLog(AiChatLog(isUser = false, text = "$wardenName 批准了立即开锁", sourceTag = "EVENT", timeText = nowTime()))
                 executeUnlock("AI_WARDEN_UNLOCK")
             }
             "approve_temp_unlock" -> {
-                aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 批准了临时放风", sourceTag = "EVENT", timeText = nowTime()))
+                appendAiLog(AiChatLog(isUser = false, text = "$wardenName 批准了临时放风", sourceTag = "EVENT", timeText = nowTime()))
                 executeUnlock("TEMP_BREAK")
             }
             "reject_request" -> {
                 aiRecordTable = aiRecordTable.copy(rejectCount = aiRecordTable.rejectCount + 1)
-                aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 驳回了你的申请", sourceTag = "EVENT", timeText = nowTime()))
+                appendAiLog(AiChatLog(isUser = false, text = "$wardenName 驳回了你的申请", sourceTag = "EVENT", timeText = nowTime()))
             }
             "respond_bribe" -> {
                 if (dec.bribeDecision == "ACCEPT") {
                     coins = (coins - bribeCoins).coerceAtLeast(0)
                     dailyBribeCount++
-                    aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 接受了贿赂（-$bribeCoins 金币）", sourceTag = "EVENT", timeText = nowTime()))
+                    appendAiLog(AiChatLog(isUser = false, text = "$wardenName 接受了贿赂（-$bribeCoins 金币）", sourceTag = "EVENT", timeText = nowTime()))
                     if (dec.bribeExecution == "TEMP_UNLOCK_15M") executeUnlock("TEMP_BREAK")
                 } else if (dec.bribeDecision == "REJECT") {
                     val lost = bribeCoins - (bribeCoins / 2)
                     coins = (coins - lost).coerceAtLeast(0)
                     dailyBribeCount++
-                    aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 拒绝了贿赂并没收了 $lost 金币", sourceTag = "EVENT", timeText = nowTime()))
+                    appendAiLog(AiChatLog(isUser = false, text = "$wardenName 拒绝了贿赂并没收了 $lost 金币", sourceTag = "EVENT", timeText = nowTime()))
                 } else if (dec.bribeDecision == "COUNTER_OFFER") {
-                    aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 要求提高贿赂至 ${dec.bribeCounterCoins} 金币", sourceTag = "EVENT", timeText = nowTime()))
+                    appendAiLog(AiChatLog(isUser = false, text = "$wardenName 要求提高贿赂至 ${dec.bribeCounterCoins} 金币", sourceTag = "EVENT", timeText = nowTime()))
                 }
             }
         }
@@ -911,6 +943,46 @@ class AppStateStore(
                 put("keepAliveEnabled", keepAliveEnabled)
                 put("focusMinutesSetting", focusMinutesSetting)
                 put("strictAntiSwitch", strictAntiSwitch)
+                put("activePersonaId", activePersonaId)
+                val personaArr = JSONArray()
+                personas.forEach { per ->
+                    personaArr.put(JSONObject().apply {
+                        put("personaId", per.personaId)
+                        put("name", per.name)
+                        put("userNickname", per.userNickname)
+                        put("personalityTraits", per.personalityTraits)
+                        put("backstory", per.backstory)
+                        put("strictness", per.strictness)
+                        put("greediness", per.greediness)
+                        put("provocationRate", per.provocationRate)
+                        put("customSystemPrompt", per.customSystemPrompt)
+                        put("isPreset", per.isPreset)
+                    })
+                }
+                put("personas", personaArr)
+                val qteArr = JSONArray()
+                qteBank.forEach { q ->
+                    qteArr.put(JSONObject().apply {
+                        put("id", q.id)
+                        put("question", q.question)
+                        put("answer", q.answer)
+                    })
+                }
+                put("qteBank", qteArr)
+                val schObj = JSONObject()
+                schedules.forEach { (dateKey, list) ->
+                    val arr = JSONArray()
+                    list.forEach { item ->
+                        arr.put(JSONObject().apply {
+                            put("id", item.id)
+                            put("title", item.title)
+                            put("targetMinutes", item.targetMinutes)
+                            put("done", item.done)
+                        })
+                    }
+                    schObj.put(dateKey, arr)
+                }
+                put("schedules", schObj)
                 put("ownedHonorIds", JSONArray(ownedHonorIds))
                 val invObj = JSONObject()
                 inventory.forEach { (k, v) -> invObj.put(k, v) }
@@ -969,13 +1041,24 @@ class AppStateStore(
                     })
                 }
             }
-            encryptedPrefs.edit().putString("core_state_v1", root.toString()).apply()
+            File(context.filesDir, "core_state_v1.json").writeText(root.toString())
         } catch (_: Exception) {
         }
     }
 
     private fun restoreCoreState() {
-        val raw = encryptedPrefs.getString("core_state_v1", null) ?: return
+        val coreFile = File(context.filesDir, "core_state_v1.json")
+        val raw = if (coreFile.exists()) {
+            try { coreFile.readText() } catch (_: Exception) { null }
+        } else {
+            encryptedPrefs.getString("core_state_v1", null)?.also { legacy ->
+                try {
+                    coreFile.writeText(legacy)
+                    encryptedPrefs.edit().remove("core_state_v1").apply()
+                } catch (_: Exception) {
+                }
+            }
+        } ?: return
         try {
             val root = JSONObject(raw)
             lockState = try {
@@ -994,6 +1077,58 @@ class AppStateStore(
             keepAliveEnabled = root.optBoolean("keepAliveEnabled", false)
             focusMinutesSetting = root.optInt("focusMinutesSetting", 25)
             strictAntiSwitch = root.optBoolean("strictAntiSwitch", true)
+            activePersonaId = root.optString("activePersonaId", activePersonaId)
+            root.optJSONArray("personas")?.let { arr ->
+                if (arr.length() > 0) {
+                    personas.clear()
+                    for (i in 0 until arr.length()) {
+                        val po = arr.getJSONObject(i)
+                        personas.add(
+                            AiPersona(
+                                personaId = po.getString("personaId"),
+                                name = po.getString("name"),
+                                userNickname = po.getString("userNickname"),
+                                personalityTraits = po.getString("personalityTraits"),
+                                backstory = po.getString("backstory"),
+                                strictness = po.optInt("strictness", 50),
+                                greediness = po.optInt("greediness", 50),
+                                provocationRate = po.optInt("provocationRate", 50),
+                                customSystemPrompt = po.optString("customSystemPrompt", ""),
+                                isPreset = po.optBoolean("isPreset", true),
+                            )
+                        )
+                    }
+                }
+            }
+            root.optJSONArray("qteBank")?.let { arr ->
+                if (arr.length() > 0) {
+                    qteBank.clear()
+                    for (i in 0 until arr.length()) {
+                        val qo = arr.getJSONObject(i)
+                        qteBank.add(QteItem(qo.getString("id"), qo.getString("question"), qo.getString("answer")))
+                    }
+                }
+            }
+            root.optJSONObject("schedules")?.let { schObj ->
+                val keys = schObj.keys()
+                while (keys.hasNext()) {
+                    val dateKey = keys.next()
+                    val arr = schObj.optJSONArray(dateKey) ?: continue
+                    val list = mutableListOf<ScheduleItem>()
+                    for (i in 0 until arr.length()) {
+                        val itemObj = arr.getJSONObject(i)
+                        list.add(
+                            ScheduleItem(
+                                id = itemObj.getString("id"),
+                                title = itemObj.getString("title"),
+                                targetMinutes = itemObj.optInt("targetMinutes", 25),
+                                done = itemObj.optBoolean("done", false),
+                            )
+                        )
+                    }
+                    schedules[dateKey] = list
+                }
+            }
 
             root.optJSONArray("ownedHonorIds")?.let { arr ->
                 ownedHonorIds.clear()
@@ -1093,6 +1228,7 @@ class AppStateStore(
     fun addSchedule(dateKey: String, title: String, mins: Int) {
         val cur = schedules[dateKey].orEmpty()
         schedules[dateKey] = cur + ScheduleItem("sch_${System.currentTimeMillis()}", title.trim(), mins.coerceAtLeast(5), false)
+        persistCoreState()
     }
 
     fun completeSchedule(dateKey: String, id: String) {
@@ -1101,12 +1237,144 @@ class AppStateStore(
         if (!target.done) {
             schedules[dateKey] = cur.map { if (it.id == id) it.copy(done = true) else it }
             dealDamage(200, "DAILY", "完成日程: ${target.title}")
+            persistCoreState()
+        }
+    }
+
+    private fun appendAiLog(log: AiChatLog) {
+        aiLogs.add(log)
+        while (aiLogs.size > 30) {
+            aiLogs.removeAt(0)
+        }
+        persistAiChatLogs()
+    }
+
+    fun addLongTermMemory(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        aiLongTermMemories.add(clean)
+        persistLongTermMemories()
+        showToast("已添加永久长期记忆")
+    }
+
+    fun removeLongTermMemory(index: Int) {
+        if (index !in aiLongTermMemories.indices) return
+        aiLongTermMemories.removeAt(index)
+        persistLongTermMemories()
+        showToast("已删除该条长期记忆")
+    }
+
+    private fun persistAiChatLogs() {
+        try {
+            val arr = JSONArray()
+            aiLogs.forEach { log ->
+                arr.put(JSONObject().apply {
+                    put("isUser", log.isUser)
+                    put("text", log.text)
+                    put("sourceTag", log.sourceTag)
+                    put("timeText", log.timeText)
+                    put("timestampMs", log.timestampMs)
+                })
+            }
+            File(context.filesDir, "ai_chat_logs.json").writeText(arr.toString())
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun restoreAiChatLogs() {
+        val file = File(context.filesDir, "ai_chat_logs.json")
+        if (!file.exists()) return
+        try {
+            val arr = JSONArray(file.readText())
+            val cutoffMs = System.currentTimeMillis() - 7L * 24 * 3600_000L
+            val restored = mutableListOf<AiChatLog>()
+            var pruned = false
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val ts = obj.optLong("timestampMs", System.currentTimeMillis())
+                if (ts < cutoffMs) {
+                    pruned = true
+                    continue
+                }
+                restored.add(
+                    AiChatLog(
+                        isUser = obj.getBoolean("isUser"),
+                        text = obj.getString("text"),
+                        sourceTag = obj.getString("sourceTag"),
+                        timeText = obj.getString("timeText"),
+                        timestampMs = ts,
+                    )
+                )
+            }
+            if (restored.isNotEmpty()) {
+                aiLogs.clear()
+                aiLogs.addAll(restored.takeLast(30))
+                if (pruned) persistAiChatLogs()
+            } else if (pruned) {
+                persistAiChatLogs()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun persistLongTermMemories() {
+        try {
+            val arr = JSONArray(aiLongTermMemories)
+            File(context.filesDir, "ai_long_term_memory.json").writeText(arr.toString())
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun restoreLongTermMemories() {
+        val file = File(context.filesDir, "ai_long_term_memory.json")
+        if (!file.exists()) return
+        try {
+            val arr = JSONArray(file.readText())
+            aiLongTermMemories.clear()
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i, "").trim()
+                if (item.isNotEmpty()) aiLongTermMemories.add(item)
+            }
+        } catch (_: Exception) {
         }
     }
 
     fun addAudit(msg: String) {
         auditLogs.add(0, "[${nowTime()}] $msg")
-        if (auditLogs.size > 50) auditLogs.removeAt(auditLogs.lastIndex)
+        if (auditLogs.size > 30) auditLogs.removeAt(auditLogs.lastIndex)
+    }
+
+    private fun persistGameHistory() {
+        try {
+            val obj = JSONObject().apply {
+                put("fateHistory", JSONArray(fateHistory))
+                put("rouletteHistory", JSONArray(rouletteHistory))
+                put("auditLogs", JSONArray(auditLogs.take(30)))
+            }
+            File(context.filesDir, "game_history.json").writeText(obj.toString())
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun restoreGameHistory() {
+        val file = File(context.filesDir, "game_history.json")
+        if (!file.exists()) return
+        try {
+            val obj = JSONObject(file.readText())
+            obj.optJSONArray("fateHistory")?.let { arr ->
+                fateHistory.clear()
+                for (i in 0 until arr.length().coerceAtMost(10)) fateHistory.add(arr.getString(i))
+            }
+            obj.optJSONArray("rouletteHistory")?.let { arr ->
+                rouletteHistory.clear()
+                for (i in 0 until arr.length().coerceAtMost(10)) rouletteHistory.add(arr.getString(i))
+            }
+            obj.optJSONArray("auditLogs")?.let { arr ->
+                auditLogs.clear()
+                for (i in 0 until arr.length().coerceAtMost(30)) auditLogs.add(arr.getString(i))
+            }
+        } catch (_: Exception) {
+        }
     }
 
     fun showToast(msg: String) {

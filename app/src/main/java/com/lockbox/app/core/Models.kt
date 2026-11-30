@@ -51,6 +51,8 @@ data class BossTemplate(
     val rewardFreeShards: Int,
     val titleReward: String,
     val theme: BossThemePalette,
+    val isMob: Boolean = false,
+    val hasActiveMechanic: Boolean = false,
 )
 
 data class MarketItem(
@@ -125,6 +127,7 @@ data class AiChatLog(
     val text: String,
     val sourceTag: String,
     val timeText: String,
+    val timestampMs: Long = System.currentTimeMillis(),
 )
 
 data class AiWardenRecordTable(
@@ -184,6 +187,79 @@ data class KaoyanWord(
 )
 
 object GameCatalog {
+    val mobs = listOf(
+        BossTemplate(
+            id = "mob_01", name = "史莱姆幼体", refHp = 600,
+            weakness = "深度专注 (+30%)", weaknessType = "FOCUS", weaknessBonus = 0.3,
+            mechanic = "", phaseSkill = "", rewardHonor = 3, rewardFreeShards = 8, titleReward = "史莱姆猎手",
+            theme = BossThemePalette(Color(0xFF22C55E), Color(0xFF16A34A), Color(0xFF059669), Color(0xFF0A1C14)),
+            isMob = true, hasActiveMechanic = false,
+        ),
+        BossTemplate(
+            id = "mob_02", name = "巡逻哥布林", refHp = 900,
+            weakness = "QTE 点名 (+40%)", weaknessType = "QTE", weaknessBonus = 0.4,
+            mechanic = "", phaseSkill = "", rewardHonor = 4, rewardFreeShards = 10, titleReward = "巡逻清道夫",
+            theme = BossThemePalette(Color(0xFF10B981), Color(0xFF059669), Color(0xFF0D9488), Color(0xFF091A16)),
+            isMob = true, hasActiveMechanic = false,
+        ),
+        BossTemplate(
+            id = "mob_03", name = "游荡骷髅兵", refHp = 1200,
+            weakness = "运动健康与日常槽 (+50%)", weaknessType = "DAILY", weaknessBonus = 0.5,
+            mechanic = "", phaseSkill = "", rewardHonor = 5, rewardFreeShards = 12, titleReward = "碎骨新兵",
+            theme = BossThemePalette(Color(0xFF06B6D4), Color(0xFF0284C7), Color(0xFF2563EB), Color(0xFF081726)),
+            isMob = true, hasActiveMechanic = false,
+        ),
+        BossTemplate(
+            id = "mob_04", name = "洞穴蝙蝠群", refHp = 1500,
+            weakness = "深度专注 (+35%)", weaknessType = "FOCUS", weaknessBonus = 0.35,
+            mechanic = "", phaseSkill = "", rewardHonor = 5, rewardFreeShards = 14, titleReward = "夜幕驱散者",
+            theme = BossThemePalette(Color(0xFFA855F7), Color(0xFF7E22CE), Color(0xFF6366F1), Color(0xFF150D26)),
+            isMob = true, hasActiveMechanic = false,
+        ),
+        BossTemplate(
+            id = "mob_05", name = "铁锈傀儡", refHp = 2000,
+            weakness = "运动健康与日常槽 (+50%)", weaknessType = "DAILY", weaknessBonus = 0.5,
+            mechanic = "", phaseSkill = "", rewardHonor = 6, rewardFreeShards = 15, titleReward = "拆解工匠",
+            theme = BossThemePalette(Color(0xFFF59E0B), Color(0xFFD97706), Color(0xFFEA580C), Color(0xFF1C1308)),
+            isMob = true, hasActiveMechanic = false,
+        ),
+        BossTemplate(
+            id = "mob_06", name = "迷途小恶魔", refHp = 2400,
+            weakness = "QTE 点名 (+45%)", weaknessType = "QTE", weaknessBonus = 0.45,
+            mechanic = "", phaseSkill = "", rewardHonor = 7, rewardFreeShards = 16, titleReward = "契约试炼者",
+            theme = BossThemePalette(Color(0xFFF43F5E), Color(0xFFE11D48), Color(0xFFBE123C), Color(0xFF1F0B14)),
+            isMob = true, hasActiveMechanic = false,
+        ),
+        BossTemplate(
+            id = "mob_07", name = "苔藓石像鬼", refHp = 2800,
+            weakness = "深度专注 (+30%)", weaknessType = "FOCUS", weaknessBonus = 0.3,
+            mechanic = "", phaseSkill = "", rewardHonor = 8, rewardFreeShards = 18, titleReward = "石像粉碎者",
+            theme = BossThemePalette(Color(0xFF2DD4BF), Color(0xFF0D9488), Color(0xFF0F766E), Color(0xFF071A19)),
+            isMob = true, hasActiveMechanic = false,
+        ),
+        BossTemplate(
+            id = "mob_08", name = "幽灵灯笼怪", refHp = 3200,
+            weakness = "QTE 点名 (+50%)", weaknessType = "QTE", weaknessBonus = 0.5,
+            mechanic = "", phaseSkill = "", rewardHonor = 8, rewardFreeShards = 18, titleReward = "提灯行者",
+            theme = BossThemePalette(Color(0xFFC084FC), Color(0xFF9333EA), Color(0xFF7C3AED), Color(0xFF170D26)),
+            isMob = true, hasActiveMechanic = false,
+        ),
+        BossTemplate(
+            id = "mob_09", name = "霜狼斥候", refHp = 3600,
+            weakness = "运动健康与日常槽 (+50%)", weaknessType = "DAILY", weaknessBonus = 0.5,
+            mechanic = "", phaseSkill = "", rewardHonor = 9, rewardFreeShards = 20, titleReward = "寒原追猎者",
+            theme = BossThemePalette(Color(0xFF38BDF8), Color(0xFF2563EB), Color(0xFF0EA5E9), Color(0xFF09182C)),
+            isMob = true, hasActiveMechanic = false,
+        ),
+        BossTemplate(
+            id = "mob_10", name = "熔岩甲虫", refHp = 4000,
+            weakness = "深度专注 (+40%)", weaknessType = "FOCUS", weaknessBonus = 0.4,
+            mechanic = "", phaseSkill = "", rewardHonor = 10, rewardFreeShards = 20, titleReward = "甲壳破壁者",
+            theme = BossThemePalette(Color(0xFFFB923C), Color(0xFFEA580C), Color(0xFFC2410C), Color(0xFF1F1008)),
+            isMob = true, hasActiveMechanic = false,
+        ),
+    )
+
     val bosses = listOf(
         BossTemplate(
             id = "boss_01", name = "哥布林斥候", refHp = 4800,
@@ -249,6 +325,10 @@ object GameCatalog {
             theme = BossThemePalette(Color(0xFFFBBF24), Color(0xFFD97706), Color(0xFFB45309), Color(0xFF1A1409)),
         ),
     )
+
+    val allEnemies: List<BossTemplate> get() = mobs + bosses
+
+    fun findEnemy(id: String): BossTemplate = allEnemies.find { it.id == id } ?: mobs.first()
 
     val permanentSupplies = listOf(
         MarketItem("sup_xray", "5 秒透视卡", "常驻补给", 80, "迷雾模式下偷看5秒精确剩余时间与血量"),
@@ -322,8 +402,6 @@ object GameCatalog {
         QteItem("qte_2", "14 × 6 = ?", "84"),
         QteItem("qte_3", "125 - 47 = ?", "78"),
     )
-
-    val kaoyanWords: List<KaoyanWord> get() = KaoyanWordBank.words
 }
 
 fun formatMinutesText(totalMinutes: Long): String {

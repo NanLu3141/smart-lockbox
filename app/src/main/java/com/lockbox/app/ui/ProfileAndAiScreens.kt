@@ -219,6 +219,12 @@ fun AiChatScreen(store: AppStateStore, onOpenSettings: () -> Unit, onBack: () ->
                         Text("AI减时：${rec.reduceTimeCount} 次 / ${rec.reduceTimeTotalMinutes}m", fontSize = 11.sp, color = Color(0xFF2DD4BF))
                         Text("今日贿赂：${store.dailyBribeCount}/2 次", fontSize = 11.sp, color = Color(0xFFCBD5E1))
                     }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "长期记忆：${store.aiLongTermMemories.size} 条（永久） · 短期对话：7天自动清理",
+                        fontSize = 10.sp,
+                        color = Color(0xFF94A3B8),
+                    )
                 }
             }
         }
@@ -355,6 +361,48 @@ fun AiSettingsScreen(store: AppStateStore, onBack: () -> Unit) {
                     },
                     modifier = Modifier.padding(12.dp),
                 )
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        Text("AI 长期记忆（永久保存，不随 7 天清理）", fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        var memoryInput by remember { mutableStateOf("") }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = memoryInput,
+                onValueChange = { memoryInput = it },
+                label = { Text("输入希望 AI 永久记住的设定或约定") },
+                modifier = Modifier.weight(1f),
+            )
+            Button(onClick = {
+                if (memoryInput.isNotBlank()) {
+                    store.addLongTermMemory(memoryInput)
+                    memoryInput = ""
+                }
+            }) { Text("添加") }
+        }
+        Spacer(Modifier.height(6.dp))
+        if (store.aiLongTermMemories.isEmpty()) {
+            Text("暂无长期记忆", fontSize = 12.sp, color = Color(0xFF94A3B8))
+        } else {
+            store.aiLongTermMemories.forEachIndexed { idx, mem ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF161F33),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("• $mem", fontSize = 12.sp, color = Color.White, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { store.removeLongTermMemory(idx) }) {
+                            Text("删除", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                        }
+                    }
+                }
             }
         }
     }
