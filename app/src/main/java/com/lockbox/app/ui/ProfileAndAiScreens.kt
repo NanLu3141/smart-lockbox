@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -72,6 +73,10 @@ fun ProfileTabScreen(store: AppStateStore, ble: RealBleLockController, onOpenSub
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) store.saveUserAvatarFromUri(uri)
     }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 96.dp)) {
         Surface(
@@ -114,6 +119,45 @@ fun ProfileTabScreen(store: AppStateStore, ble: RealBleLockController, onOpenSub
         ProfileMenuRow(tr("AI 性格、背景故事与 API 设置", "AI 性格、背景故事與 API 設定", "AI Persona & API Settings"), tr("锁局中人设锁定，仅可修改 API 与模型", "鎖局中人設鎖定，僅可修改 API 與模型", "Persona locked during session; API editable")) { onOpenSub(SubPage.AI_SETTINGS) }
         ProfileMenuRow(tr("蓝牙设备扫描与解锁码", "藍牙裝置掃描與解鎖碼", "BLE Scan & Recovery Code"), tr("扫描 KS-CB 设备、查看电量与解锁码应急通道", "掃描 KS-CB 裝置、查看電量與解鎖碼應急通道", "Scan KS-CB, battery & emergency code")) { onOpenSub(SubPage.BLE_SCAN) }
         ProfileMenuRow(tr("语言、界面配色、专注与远程设置", "語言、介面配色、專注與遠端設定", "Language, Theme, Focus & Remote"), tr("切换语言、自定义主题配色、远程中转与 QTE 题库", "切換語言、自訂主題配色、遠端中轉與 QTE 題庫", "Language, theme colors, relay & QTE bank")) { onOpenSub(SubPage.GENERAL_SETTINGS) }
+        val editionText = if (BuildConfig.ENABLE_KAOYAN_VOCAB) tr("考研版", "考研版", "Kaoyan") else tr("通用版", "通用版", "Standard")
+        ProfileMenuRow(
+            title = if (checkingUpdate) tr("正在检查更新...", "正在檢查更新...", "Checking for updates...") else tr("检查应用更新", "檢查應用更新", "Check for Updates"),
+            sub = "${tr("当前版本", "目前版本", "Version")} v${BuildConfig.VERSION_NAME} ($editionText) · NanLu3141/smart-lockbox",
+        ) {
+            if (!checkingUpdate) {
+                checkingUpdate = true
+                scope.launch {
+                    updateResult = AppUpdateChecker.checkLatestUpdate(
+                        currentVersion = BuildConfig.VERSION_NAME,
+                        isKaoyanEdition = BuildConfig.ENABLE_KAOYAN_VOCAB,
+                    )
+                    checkingUpdate = false
+                }
+            }
+        }
+    }
+
+    updateResult?.let { res ->
+        AlertDialog(
+            onDismissRequest = { updateResult = null },
+            containerColor = Color(0xFF161F33),
+            title = { Text(tr("版本更新检测", "版本更新檢測", "Update Check"), color = Color.White, fontWeight = FontWeight.Bold) },
+            text = { Text(res.message, color = Color(0xFFCBD5E1), fontSize = 13.sp) },
+            confirmButton = {
+                res.downloadUrl?.let { dlUrl ->
+                    Button(onClick = {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(dlUrl)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(intent)
+                        updateResult = null
+                    }) { Text(if (res.hasUpdate) tr("前往下载", "前往下載", "Download") else tr("打开 GitHub", "打開 GitHub", "Open GitHub")) }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { updateResult = null }) { Text(tr("关闭", "關閉", "Close")) }
+            },
+        )
     }
 }
 
