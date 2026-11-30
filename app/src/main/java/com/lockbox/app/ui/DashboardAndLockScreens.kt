@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -262,9 +263,15 @@ fun DashboardScreen(
         }
 
         // 仅在已上锁时显示 Boss 立绘卡片（未上锁时不显示待机预览）
+        val fogActive = store.isFogActive()
+        val xrayActive = store.isXrayActive()
+        val xraySec = ((store.xrayUntilMs - store.nowTickMs) / 1000L).coerceAtLeast(1L)
+        val isFrozen = store.isFrozenActive()
+        val freezeMinsLeft = if (isFrozen && s != null) ((s.frozenUntilMs - store.nowTickMs) / 60_000L).coerceAtLeast(1L) else 0L
+
         if (s != null) {
             Spacer(Modifier.height(12.dp))
-            val hpPct = (s.bossHpCurrent.toFloat() / s.bossHpMax.coerceAtLeast(1)).coerceIn(0f, 1f)
+            val hpPct = if (fogActive) 0.5f else (s.bossHpCurrent.toFloat() / s.bossHpMax.coerceAtLeast(1)).coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -297,7 +304,11 @@ fun DashboardScreen(
                             color = theme.accent,
                             fontWeight = FontWeight.Bold,
                         )
-                        Text("点击查看详情 ›", fontSize = 11.sp, color = Color(0xFFCBD5E1))
+                        Text(
+                            if (fogActive) "迷雾中 · 血量 ???" else if (xrayActive) "透视中 ${xraySec}s ›" else "点击查看详情 ›",
+                            fontSize = 11.sp,
+                            color = if (xrayActive) Color(0xFF2DD4BF) else Color(0xFFCBD5E1),
+                        )
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(s.bossName, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
@@ -305,7 +316,7 @@ fun DashboardScreen(
                     LinearProgressIndicator(
                         progress = { hpPct },
                         modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
-                        color = theme.accent,
+                        color = if (fogActive) Color(0xFF64748B) else theme.accent,
                         trackColor = Color(0x26FFFFFF),
                     )
                 }
@@ -315,24 +326,65 @@ fun DashboardScreen(
         Spacer(Modifier.height(12.dp))
 
         // 极简「我的时间锁」卡片（首页不显示最大锁时间）
+        val lockCardGrad = if (isFrozen) {
+            listOf(Color(0xFF1D4ED8), Color(0xFF38BDF8), Color(0xFFBAE6FD))
+        } else {
+            listOf(theme.lockGrad1, theme.lockGrad2)
+        }
+        val displayedLockedText = when {
+            s == null -> "新建锁局"
+            fogActive -> "???（迷雾中）"
+            xrayActive -> "$lockedText · 透视 ${xraySec}s"
+            else -> lockedText
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
-                .background(Brush.linearGradient(listOf(theme.lockGrad1, theme.lockGrad2)))
+                .background(Brush.linearGradient(lockCardGrad))
+                .then(
+                    if (isFrozen) Modifier.border(1.5.dp, Color(0xFF7DD3FC), RoundedCornerShape(20.dp))
+                    else Modifier
+                )
                 .clickable { onOpenLockOrSetup() }
                 .padding(16.dp),
         ) {
             Column {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(s?.wardenMode?.label ?: "未上锁", fontSize = 11.sp, color = Color.White.copy(alpha = 0.9f))
-                    Text(store.lockState.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    if (isFrozen) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0x550F172A))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        ) {
+                            Icon(Icons.Default.AcUnit, contentDescription = "已冻结", tint = Color(0xFFE0F2FE), modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("已冻结 · 剩余 ${freezeMinsLeft}m", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFE0F2FE))
+                        }
+                    } else {
+                        Text(store.lockState.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
                     Column {
-                        Text(if (s != null) "已锁定" else "点击配置并启动时间锁", fontSize = 12.sp, color = Color.White.copy(alpha = 0.85f))
-                        Text(if (s != null) lockedText else "新建锁局", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                        Text(
+                            when {
+                                s == null -> "点击配置并启动时间锁"
+                                isFrozen -> "极寒冻结生效中 · 自然掉血暂停"
+                                else -> "已锁定"
+                            },
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.9f),
+                        )
+                        Text(displayedLockedText, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                     }
                     Text(if (s != null) "详情与开锁 ›" else "去建房 ›", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
@@ -363,6 +415,7 @@ fun SetupScreen(
     var remoteAllowFreeze by remember { mutableStateOf(true) }
     var remoteAllowUnlock by remember { mutableStateOf(true) }
     var remoteMaxAddStr by remember { mutableStateOf("240") }
+    var fogEnabled by remember { mutableStateOf(false) }
 
     val mac by ble.connectedMac.collectAsState()
     val seed4 = remember(mac) { UnlockCodeUtil.generateRandomSeed4() }
@@ -540,6 +593,11 @@ fun SetupScreen(
             }
         }
 
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+            Checkbox(checked = fogEnabled, onCheckedChange = { fogEnabled = it })
+            Text("开启迷雾模式（开锁前不可取消；隐藏已锁/剩余时间与 Boss 血量，需 5 秒透视卡查看）", fontSize = 12.sp, color = Color(0xFFE2E8F0))
+        }
+
         Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF0B101D), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Text("16 位解锁码（直接上锁无需二次确认）：", fontSize = 11.sp, color = Color(0xFF94A3B8))
@@ -564,6 +622,7 @@ fun SetupScreen(
                         dailyMaxAddMinutes = (remoteMaxAddStr.toIntOrNull() ?: 0).coerceAtLeast(0),
                     ),
                     unlockCode16 = unlockCode16,
+                    fogEnabled = fogEnabled,
                 )
                 onLocked()
             },
@@ -662,7 +721,12 @@ fun BossDetailScreen(store: AppStateStore, previewBossId: String, onBack: () -> 
             )
             Column(modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)) {
                 Text(boss.name, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                Text("当前血量: ${s?.bossHpCurrent ?: boss.refHp} / ${s?.bossHpMax ?: boss.refHp}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                val hpLabel = if (s != null && store.isFogActive()) {
+                    "当前血量: ???（迷雾中）"
+                } else {
+                    "当前血量: ${s?.bossHpCurrent ?: boss.refHp} / ${s?.bossHpMax ?: boss.refHp}"
+                }
+                Text(hpLabel, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -686,11 +750,34 @@ fun LockDetailScreen(store: AppStateStore, ble: RealBleLockController, onBack: (
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
         SubpageTopBar("时间锁详情", onBack)
+        val fogActive = store.isFogActive()
+        val xrayActive = store.isXrayActive()
+        val isFrozen = store.isFrozenActive()
+        val freezeMinsLeft = if (isFrozen) ((s.frozenUntilMs - store.nowTickMs) / 60_000L).coerceAtLeast(1L) else 0L
+        val lockedText = if (fogActive) "???（迷雾中）" else formatMinutesText(store.clockAnchor.accumulatedLockedMs / 60_000L)
+        val maxText = if (fogActive) "???（迷雾中）" else s.maxLockMs?.let { formatMinutesText(it / 60_000L) } ?: "0（无上限叠加）"
+        val remText = if (fogActive) "???（迷雾中）" else formatMinutesText((s.bossHpCurrent.toLong()))
+
         Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("状态：${store.lockState.name} · ${s.wardenMode.label}", fontWeight = FontWeight.Bold, color = Color.White)
-                Text("已锁时长：${formatMinutesText(store.clockAnchor.accumulatedLockedMs / 60_000L)}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                Text("最大锁时间：${s.maxLockMs?.let { formatMinutesText(it / 60_000L) } ?: "0（无上限叠加）"}", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                if (s.fogEnabled) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("迷雾模式：已开启（开锁前不可取消）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFA5B4FC))
+                }
+                if (isFrozen) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("极寒冻结生效中 · 剩余 ${freezeMinsLeft} 分钟（自然掉血已暂停）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF7DD3FC))
+                }
+                if (xrayActive) {
+                    val xraySec = ((store.xrayUntilMs - store.nowTickMs) / 1000L).coerceAtLeast(1L)
+                    Spacer(Modifier.height(4.dp))
+                    Text("透视卡生效中 · 剩余 ${xraySec} 秒", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2DD4BF))
+                }
+                Spacer(Modifier.height(4.dp))
+                Text("已锁时长：$lockedText", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                Text("预计剩余时长：$remText", fontSize = 12.sp, color = Color(0xFFCBD5E1))
+                Text("最大锁时间：$maxText", fontSize = 12.sp, color = Color(0xFF94A3B8))
                 Text("解锁码提示：${s.recoveryHint}", fontSize = 12.sp, color = Color(0xFF94A3B8))
             }
         }

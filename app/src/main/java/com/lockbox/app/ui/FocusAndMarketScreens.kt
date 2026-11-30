@@ -3,6 +3,7 @@ package com.lockbox.app.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -246,25 +247,70 @@ fun FateDrawScreen(store: AppStateStore, onBack: () -> Unit) {
     var lastCard by remember { mutableStateOf<FateCard?>(null) }
     val scope = rememberCoroutineScope()
     val rot by animateFloatAsState(targetValue = if (shuffling) 360f else 0f, animationSpec = tween(700), label = "flip")
+    val pulse by animateFloatAsState(targetValue = if (shuffling) 0.92f else 1.0f, animationSpec = tween(350), label = "pulse")
     val baseH = store.session?.baseHours ?: 48.0
     val scaleK = (baseH / 48.0).coerceIn(0.25, 2.5)
 
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    val rarityColor = when (lastCard?.rarity) {
+        "SSR" -> Color(0xFFFBBF24)
+        "SR" -> Color(0xFFF43F5E)
+        "R" -> Color(0xFF38BDF8)
+        "特殊" -> Color(0xFFA855F7)
+        else -> Color(0xFF64748B)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 28.dp),
+    ) {
         SubpageTopBar("每日命运牌库", onBack)
         Text("纯独立加权随机 · 当前动态缩放 K = ${"%.2f".format(scaleK)}", fontSize = 12.sp, color = Color(0xFF94A3B8))
         Spacer(Modifier.height(10.dp))
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = Color(0xFF1E293B),
-            modifier = Modifier.fillMaxWidth().height(190.dp).graphicsLayer { rotationY = rot },
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(210.dp)
+                .graphicsLayer {
+                    rotationY = rot
+                    scaleX = pulse
+                    scaleY = pulse
+                    cameraDistance = 12f * density
+                }
+                .clip(RoundedCornerShape(22.dp))
+                .background(
+                    Brush.linearGradient(
+                        if (shuffling) listOf(Color(0xFF1E1B4B), Color(0xFF312E81), Color(0xFF0F172A))
+                        else listOf(rarityColor.copy(alpha = 0.28f), Color(0xFF1E293B), Color(0xFF0B101D))
+                    )
+                )
+                .border(2.dp, if (shuffling) Color(0xFF818CF8) else rarityColor, RoundedCornerShape(22.dp)),
+            contentAlignment = Alignment.Center,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center, modifier = Modifier.padding(16.dp)) {
-                if (shuffling) Text("正在洗牌抽取...", fontWeight = FontWeight.Bold, color = Color.White)
-                else if (lastCard != null) {
-                    Text("[${lastCard!!.rarity}] ${lastCard!!.name}", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center, modifier = Modifier.padding(18.dp)) {
+                if (shuffling) {
+                    Icon(Icons.Default.Casino, contentDescription = null, tint = Color(0xFFA5B4FC), modifier = Modifier.size(38.dp))
+                    Spacer(Modifier.height(8.dp))
+                    Text("星辰洗牌中 · 命运正在降临...", fontWeight = FontWeight.Bold, color = Color.White)
+                } else if (lastCard != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(rarityColor.copy(alpha = 0.22f))
+                            .border(1.dp, rarityColor, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    ) {
+                        Text(lastCard!!.rarity, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = rarityColor)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(lastCard!!.name, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                     Spacer(Modifier.height(6.dp))
-                    Text(lastCard!!.desc, fontSize = 12.sp, color = Color(0xFFCBD5E1))
-                } else Text("点击下方按钮抽取今日命运卡", color = Color(0xFF94A3B8))
+                    Text(lastCard!!.desc, fontSize = 13.sp, color = Color(0xFFE2E8F0))
+                } else {
+                    Text("点击下方按钮抽取今日命运卡", color = Color(0xFF94A3B8))
+                }
             }
         }
         Spacer(Modifier.height(14.dp))
@@ -273,19 +319,27 @@ fun FateDrawScreen(store: AppStateStore, onBack: () -> Unit) {
                 if (store.lockState != LockLifecycleState.LOCKED) { store.showToast("请先上锁"); return@Button }
                 shuffling = true
                 scope.launch {
-                    delay(800)
+                    delay(700)
                     shuffling = false
-                    val card = GameCatalog.fateDeck.random()
-                    lastCard = card
-                    if (card.coinsDelta > 0) store.awardCoins(card.coinsDelta, "命运卡")
-                    else if (card.hoursDelta < 0) store.dealDamage((kotlin.math.abs(card.hoursDelta) * 200 * scaleK).toInt(), "FATE", card.name)
-                    else if (card.hoursDelta > 0) store.applyBossRegen((card.hoursDelta * 200 * scaleK).toInt(), "命运卡 ${card.name}")
-                    store.showToast("抽到 ${card.name}")
+                    lastCard = store.drawFateCard()
                 }
             },
             enabled = !shuffling,
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("抽取命运卡") }
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+        ) { Text("抽取命运卡（立即生效）", fontWeight = FontWeight.Bold) }
+
+        Spacer(Modifier.height(16.dp))
+        Text("最近 10 条抽卡记录", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        Spacer(Modifier.height(6.dp))
+        if (store.fateHistory.isEmpty()) {
+            Text("暂无抽卡记录", fontSize = 12.sp, color = Color(0xFF64748B))
+        } else {
+            store.fateHistory.forEach { rec ->
+                Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                    Text(rec, fontSize = 12.sp, color = Color(0xFFCBD5E1), modifier = Modifier.padding(10.dp))
+                }
+            }
+        }
     }
 }
 
@@ -365,7 +419,13 @@ fun RouletteScreen(store: AppStateStore, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val rot by animateFloatAsState(targetValue = if (spinning) 720f else 0f, animationSpec = tween(550), label = "spin")
 
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 28.dp),
+    ) {
         SubpageTopBar("贪婪轮盘（连押对赌）", onBack)
         Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth()) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(20.dp)) {
@@ -403,6 +463,7 @@ fun RouletteScreen(store: AppStateStore, onBack: () -> Unit) {
                                     if (hitBullet) {
                                         activeRun = false; pot = 0
                                         store.applyBossRegen(300, "贪婪轮盘踩雷")
+                                        store.recordRouletteResult("第 ${round + 1} 发中弹！奖池清零，Boss 回血 300 HP")
                                         statusText = "空包失效！中弹炸池，Boss 回血 300 HP"
                                     } else {
                                         round++
@@ -410,6 +471,7 @@ fun RouletteScreen(store: AppStateStore, onBack: () -> Unit) {
                                         statusText = "安全过关！奖池翻倍至 $pot 金币"
                                         if (round >= 3) {
                                             store.coins += pot; activeRun = false
+                                            store.recordRouletteResult("连赢 3 轮全身而退，立即入账 +$pot 金币")
                                             statusText = "连赢 3 轮全身而退！入账 $pot 金币"
                                         }
                                     }
@@ -421,6 +483,7 @@ fun RouletteScreen(store: AppStateStore, onBack: () -> Unit) {
                         OutlinedButton(
                             onClick = {
                                 store.coins += pot
+                                store.recordRouletteResult("第 $round 轮见好就收，入账 +$pot 金币")
                                 statusText = "见好就收！入账 $pot 金币"
                                 activeRun = false; pot = 0
                             },
@@ -431,16 +494,34 @@ fun RouletteScreen(store: AppStateStore, onBack: () -> Unit) {
                 }
             }
         }
+        Spacer(Modifier.height(16.dp))
+        Text("最近 10 条轮盘记录", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        Spacer(Modifier.height(6.dp))
+        if (store.rouletteHistory.isEmpty()) {
+            Text("暂无轮盘记录", fontSize = 12.sp, color = Color(0xFF64748B))
+        } else {
+            store.rouletteHistory.forEach { rec ->
+                Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                    Text(rec, fontSize = 12.sp, color = Color(0xFFCBD5E1), modifier = Modifier.padding(10.dp))
+                }
+            }
+        }
     }
 }
 
 @Composable
 fun BombDefuseScreen(store: AppStateStore, onBack: () -> Unit) {
-    val stages = remember { listOf("19 + 24 = ?" to "43", "8 × 7 = ?" to "56", "93 - 38 = ?" to "55") }
-    var stageIdx by remember { mutableIntStateOf(0) }
+    fun nextQuestion(): Pair<com.lockbox.app.core.KaoyanWord, List<String>> {
+        val target = GameCatalog.kaoyanWords.random()
+        val distractors = GameCatalog.kaoyanWords.filter { it.word != target.word }.shuffled().take(3).map { it.meaning }
+        val options = (distractors + target.meaning).shuffled()
+        return target to options
+    }
+
+    var question by remember { mutableStateOf(nextQuestion()) }
+    var correctCount by remember { mutableIntStateOf(0) }
     var secondsLeft by remember { mutableIntStateOf(60) }
     var active by remember { mutableStateOf(false) }
-    var answer by remember { mutableStateOf("") }
 
     LaunchedEffect(active) {
         while (active && secondsLeft > 0) {
@@ -455,44 +536,56 @@ fun BombDefuseScreen(store: AppStateStore, onBack: () -> Unit) {
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        SubpageTopBar("60 秒限时拆弹", onBack)
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
+        SubpageTopBar("60 秒考研单词拆弹", onBack)
         Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFF161F33), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text("剩余时间：${secondsLeft}s | 关卡：${stageIdx + 1}/3", fontWeight = FontWeight.Bold, color = Color(0xFFF87171))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("剩余时间：${secondsLeft}s", fontWeight = FontWeight.Bold, color = Color(0xFFF87171))
+                    Text("进度：$correctCount / 10", fontWeight = FontWeight.Bold, color = Color(0xFF2DD4BF))
+                }
                 Spacer(Modifier.height(10.dp))
                 if (!active) {
-                    Button(onClick = { stageIdx = 0; secondsLeft = 60; answer = ""; active = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("启动 60 秒拆弹挑战")
-                    }
-                } else {
-                    Text("剪断引线校验：${stages[stageIdx].first}", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = answer,
-                        onValueChange = { answer = it },
-                        label = { Text("输入结果", color = Color(0xFF94A3B8)) },
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                    Text("规则：60 秒内从随机考研词汇中选对 10 个中文释义即可成功拆弹。", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = {
+                            correctCount = 0
+                            secondsLeft = 60
+                            question = nextQuestion()
+                            active = true
+                        },
                         modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Button(onClick = {
-                        if (answer.trim() == stages[stageIdx].second) {
-                            answer = ""
-                            if (stageIdx < 2) {
-                                stageIdx++
-                            } else {
-                                active = false
-                                store.dealDamage(350, "QTE", "限时拆弹成功")
-                                store.awardCoins(40, "拆弹奖励")
-                                store.showToast("拆弹成功！伤害 350 HP，+40 币")
-                                onBack()
-                            }
-                        } else {
-                            store.showToast("引线错误！请重新计算")
+                    ) { Text("启动 60 秒考研单词拆弹") }
+                } else {
+                    Text("请选择单词的正确释义：", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                    Spacer(Modifier.height(6.dp))
+                    Text(question.first.word, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    Spacer(Modifier.height(12.dp))
+                    question.second.forEach { opt ->
+                        OutlinedButton(
+                            onClick = {
+                                if (opt == question.first.meaning) {
+                                    correctCount++
+                                    if (correctCount >= 10) {
+                                        active = false
+                                        store.dealDamage(500, "QTE", "考研单词拆弹成功")
+                                        store.awardCoins(80, "单词拆弹奖励")
+                                        store.showToast("拆弹成功！伤害 500 HP，+80 币")
+                                        onBack()
+                                    } else {
+                                        question = nextQuestion()
+                                    }
+                                } else {
+                                    store.showToast("选错了：${question.first.word} 意为「${question.first.meaning}」")
+                                    question = nextQuestion()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        ) {
+                            Text(opt, fontSize = 13.sp, color = Color.White, modifier = Modifier.padding(vertical = 4.dp))
                         }
-                    }, modifier = Modifier.fillMaxWidth()) { Text("剪断此引线") }
+                    }
                 }
             }
         }
@@ -681,10 +774,20 @@ fun MarketTabScreen(store: AppStateStore) {
                         store.showToast("金币不足")
                     } else {
                         store.coins -= item.basePrice
-                        if (item.id == "sup_break") store.executeUnlock("TEMP_BREAK")
-                        else if (item.id == "mkt_adrenaline") { store.adrenalineUntilMs = System.currentTimeMillis() + 6 * 3600_000L; store.adrenalineExtraEarned = 0 }
-                        else store.inventory[item.name] = (store.inventory[item.name] ?: 0) + 1
-                        store.showToast("已购买 ${item.name}")
+                        when (item.id) {
+                            "sup_xray" -> store.activateXray5s()
+                            "sup_break" -> store.executeUnlock("TEMP_BREAK")
+                            "sup_defrost" -> store.clearFreeze()
+                            "mkt_adrenaline" -> {
+                                store.adrenalineUntilMs = System.currentTimeMillis() + 6 * 3600_000L
+                                store.adrenalineExtraEarned = 0
+                                store.showToast("已购买 ${item.name}")
+                            }
+                            else -> {
+                                store.inventory[item.name] = (store.inventory[item.name] ?: 0) + 1
+                                store.showToast("已购买 ${item.name}")
+                            }
+                        }
                     }
                     inspectedItem = null
                 }) { Text(if (item.basePrice == 0) "立即触发" else "支付 ${item.basePrice} 币") }

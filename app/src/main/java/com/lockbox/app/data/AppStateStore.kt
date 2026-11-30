@@ -81,7 +81,7 @@ class AppStateStore(
 
     var coins by mutableIntStateOf(280)
     var freeShards by mutableIntStateOf(120)
-    var honorPoints by mutableIntStateOf(50)
+    var honorPoints by mutableIntStateOf(0)
     var san by mutableIntStateOf(100)
     var comboMultiplier by mutableStateOf(1.0)
     var dailyFocusCount by mutableIntStateOf(0)
@@ -90,6 +90,11 @@ class AppStateStore(
     var loanActive by mutableStateOf(false)
     var adrenalineUntilMs by mutableStateOf(0L)
     var adrenalineExtraEarned by mutableIntStateOf(0)
+    var xrayUntilMs by mutableStateOf(0L)
+    var speed15xUntilMs by mutableStateOf(0L)
+    var nowTickMs by mutableStateOf(System.currentTimeMillis())
+    val fateHistory = mutableStateListOf<String>()
+    val rouletteHistory = mutableStateListOf<String>()
 
     var focusMinutesSetting by mutableIntStateOf(25)
     var strictAntiSwitch by mutableStateOf(true)
@@ -150,17 +155,29 @@ class AppStateStore(
             while (true) {
                 delay(1000)
                 tickCount++
+                nowTickMs = System.currentTimeMillis()
                 val s = session ?: continue
                 if (lockState == LockLifecycleState.LOCKED) {
                     val (updated, deltaMs) = MonotonicClockEngine.advance(context, clockAnchor)
                     clockAnchor = updated
-                    val isFrozen = s.frozenUntilMs > System.currentTimeMillis()
+                    val isFrozen = s.frozenUntilMs > nowTickMs
                     if (!isFrozen && deltaMs >= 60_000) {
-                        val mins = (deltaMs / 60_000).toInt()
+                        val baseMins = (deltaMs / 60_000).toInt()
+                        val mins = if (speed15xUntilMs > nowTickMs) ((baseMins * 1.5).toInt()).coerceAtLeast(baseMins + 1) else baseMins
                         val newHp = (s.bossHpCurrent - mins).coerceAtLeast(0)
                         session = s.copy(bossHpCurrent = newHp)
                     }
-                    if (s.maxLockMs != null && clockAnchor.accumulatedLockedMs >= s.maxLockMs) {
+                    val currentBlock = clockAnchor.accumulatedLockedMs / 36_000_000L
+                    val latestSession = session ?: s
+                    if (currentBlock > latestSession.lastIdleCoinBlock) {
+                        val blocksEarned = (currentBlock - latestSession.lastIdleCoinBlock).toInt()
+                        val reward = blocksEarned * 100
+                        coins += reward
+                        session = latestSession.copy(lastIdleCoinBlock = currentBlock)
+                        addAudit("挂机累计锁满 ${currentBlock * 10} 小时，自动发放 +$reward 金币")
+                        showToast("锁满 ${currentBlock * 10}h！获得 +$reward 金币")
+                    }
+                    if (latestSession.maxLockMs != null && clockAnchor.accumulatedLockedMs >= latestSession.maxLockMs) {
                         lockState = LockLifecycleState.UNLOCKABLE
                         addAudit("触达最大锁时间，已开放开锁")
                     } else if (session?.bossHpCurrent == 0) {
@@ -379,6 +396,7 @@ class AppStateStore(
         allowAiUnlock: Boolean,
         remotePermissions: RemotePermissions,
         unlockCode16: String,
+        fogEnabled: Boolean = false,
     ) {
         scope.launch {
             lockState = LockLifecycleState.VERIFYING_LOCK
@@ -422,6 +440,7 @@ class AppStateStore(
                 remoteControlToken = token,
                 remotePermissions = remotePermissions,
                 recoveryHint = UnlockCodeUtil.format(unlockCode16).take(4) + "-****",
+                fogEnabled = fogEnabled,
             )
             lockState = LockLifecycleState.LOCKED
             addAudit("BLE 闭锁成功！模式=${wardenMode.label}, Boss=${boss.name}")
@@ -454,7 +473,7 @@ class AppStateStore(
                 addAudit("已开启临时放风")
                 showToast("临时放风已开启")
             } else {
-                val honorBonus = coins / 10
+                val honorBonus = coins / 50
                 honorPoints += honorBonus
                 coins = 0
                 lockState = LockLifecycleState.SETTLED
@@ -518,6 +537,85 @@ class AppStateStore(
         session = s.copy(bossHpCurrent = newHp)
         addAudit("[$label] 造成 $dmg HP 伤害")
         if (newHp == 0) handleBossDefeated()
+    }
+
+    fun isFrozenActive(): Boolean = (session?.frozenUntilMs ?: 0L) > nowTickMs
+
+    fun isXrayActive(): Boolean = xrayUntilMs > nowTickMs
+
+    fun isFogActive(): Boolean {
+        val s = session ?: return false
+        return s.fogEnabled && !isXrayActive()
+    }
+
+    fun activateXray5s() {
+        nowTickMs = System.currentTimeMillis()
+        xrayUntilMs = nowTickMs + 5_000L
+        addAudit("使用 5 秒透视卡，迷雾暂时消散")
+        showToast("透视开启 5 秒！")
+    }
+
+    fun clearFreeze() {
+        val s = session ?: return
+        session = s.copy(frozenUntilMs = 0L)
+        addAudit("使用强制解冻剂，冰冻状态已解除")
+        showToast("冰冻状态已强制解除！")
+    }
+
+    fun drawFateCard(): FateCard {
+        val card = GameCatalog.fateDeck.random()
+        val now = System.currentTimeMillis()
+        nowTickMs = now
+        if (card.coinsDelta > 0) coins += card.coinsDelta
+        val s = session
+        if (s != null && card.hoursDelta < 0 && card.special == "DIRECT_HP") {
+            val dmg = ((-card.hoursDelta) * 200).toInt().coerceAtLeast(1)
+            dealDamage(dmg, "ITEM", "命运抽卡·${card.name}")
+        } else if (s != null && card.hoursDelta > 0 && card.special == "DIRECT_HP") {
+            val regen = (card.hoursDelta * 200).toInt().coerceAtLeast(1)
+            applyBossRegen(regen, "命运抽卡·${card.name}")
+        }
+        when (card.special) {
+            "FREEZE_2H" -> {
+                if (s != null) {
+                    val base = maxOf(s.frozenUntilMs, now)
+                    session = s.copy(frozenUntilMs = base + 2 * 3600_000L)
+                }
+                addAudit("抽取命运卡 [${card.name}]：锁已被冻结 2 小时")
+                showToast("已抽到 ${card.name}：冻结 2 小时立即生效！")
+            }
+            "SPEED_1_5X" -> {
+                speed15xUntilMs = now + 2 * 3600_000L
+                addAudit("抽取命运卡 [${card.name}]：未来 2 小时自然掉血 1.5 倍")
+                showToast("已抽到 ${card.name}：1.5x 加速生效！")
+            }
+            "CHAOS" -> {
+                if ((0..1).random() == 0) {
+                    coins += 120
+                    addAudit("抽取命运卡 [${card.name}]：混沌赐福 +120 金币")
+                    showToast("已抽到 混沌规则卡：混沌赐福 +120 金币！")
+                } else {
+                    if (s != null) applyBossRegen(150, "命运抽卡·混沌规则卡")
+                    addAudit("抽取命运卡 [${card.name}]：混沌反噬，Boss 回血 150 HP")
+                    showToast("已抽到 混沌规则卡：混沌反噬，Boss 回血 150 HP！")
+                }
+            }
+            else -> {
+                addAudit("抽取命运卡 [${card.name}] (${card.rarity})：${card.desc}")
+                showToast("抽到 [${card.rarity}] ${card.name}")
+            }
+        }
+        val entry = "[${nowTime()}] [${card.rarity}] ${card.name} · ${card.desc}"
+        fateHistory.add(0, entry)
+        while (fateHistory.size > 10) fateHistory.removeAt(fateHistory.lastIndex)
+        return card
+    }
+
+    fun recordRouletteResult(summary: String) {
+        val entry = "[${nowTime()}] $summary"
+        rouletteHistory.add(0, entry)
+        while (rouletteHistory.size > 10) rouletteHistory.removeAt(rouletteHistory.lastIndex)
+        addAudit("贪婪轮盘：$summary")
     }
 
     fun awardCoins(base: Int, label: String) {

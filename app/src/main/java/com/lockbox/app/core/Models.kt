@@ -145,6 +145,13 @@ data class LockSession(
     val remotePermissions: RemotePermissions = RemotePermissions(),
     val recoveryHint: String,
     val tempUnlockUntilMs: Long = 0L,
+    val fogEnabled: Boolean = false,
+    val lastIdleCoinBlock: Long = 0L,
+)
+
+data class KaoyanWord(
+    val word: String,
+    val meaning: String,
 )
 
 object GameCatalog {
@@ -153,63 +160,63 @@ object GameCatalog {
             id = "boss_01", name = "哥布林斥候", refHp = 4800,
             weakness = "深度专注 (+30%)", weaknessType = "FOCUS", weaknessBonus = 0.3,
             mechanic = "当日清剿：22:00前完成专注+日常可斩杀；超时未杀偷走50币",
-            phaseSkill = "无（快节奏入门局）", rewardHonor = 30, rewardFreeShards = 20, titleReward = "斥候克星",
+            phaseSkill = "无（快节奏入门局）", rewardHonor = 10, rewardFreeShards = 20, titleReward = "斥候克星",
             theme = BossThemePalette(Color(0xFF10B981), Color(0xFF059669), Color(0xFF0D9488), Color(0xFF091A16)),
         ),
         BossTemplate(
             id = "boss_02", name = "地精爆破手", refHp = 14400,
             weakness = "QTE 点名 (+50%)", weaknessType = "QTE", weaknessBonus = 0.5,
             mechanic = "定时炸药：每24h埋弹，需复盘或2次QTE拆弹，否则回血1,440 HP",
-            phaseSkill = "无", rewardHonor = 60, rewardFreeShards = 40, titleReward = "拆弹专家",
+            phaseSkill = "无", rewardHonor = 18, rewardFreeShards = 40, titleReward = "拆弹专家",
             theme = BossThemePalette(Color(0xFFF59E0B), Color(0xFFD97706), Color(0xFFEA580C), Color(0xFF1C1308)),
         ),
         BossTemplate(
             id = "boss_03", name = "骸骨骑士", refHp = 33600,
             weakness = "运动健康与日常槽 (+100% 破盾)", weaknessType = "DAILY", weaknessBonus = 1.0,
             mechanic = "骨盾格挡：每48h生成1,500 HP物理骨盾（48h自动碎裂）",
-            phaseSkill = "50%血·亡灵冲锋：24h内完成3次深度专注", rewardHonor = 100, rewardFreeShards = 80, titleReward = "破甲重锤",
+            phaseSkill = "50%血·亡灵冲锋：24h内完成3次深度专注", rewardHonor = 30, rewardFreeShards = 80, titleReward = "破甲重锤",
             theme = BossThemePalette(Color(0xFF06B6D4), Color(0xFF0284C7), Color(0xFF2563EB), Color(0xFF081726)),
         ),
         BossTemplate(
             id = "boss_04", name = "暗影刺客", refHp = 67200,
             weakness = "早起NFC + 黄金时段专注 (+40%)", weaknessType = "FOCUS", weaknessBonus = 0.4,
             mechanic = "暗影偷袭：白天QTE升至3~4次；熬夜触发背刺回血3,000 HP",
-            phaseSkill = "50%血·烟雾弹：开启48h分级迷雾", rewardHonor = 150, rewardFreeShards = 120, titleReward = "破影行者",
+            phaseSkill = "50%血·烟雾弹：开启48h分级迷雾", rewardHonor = 45, rewardFreeShards = 120, titleReward = "破影行者",
             theme = BossThemePalette(Color(0xFFA855F7), Color(0xFF7E22CE), Color(0xFF6366F1), Color(0xFF150D26)),
         ),
         BossTemplate(
             id = "boss_05", name = "暴食史莱姆王", refHp = 144000,
             weakness = "高强度深度专注 (+30%)", weaknessType = "FOCUS", weaknessBonus = 0.3,
             mechanic = "腐化泥潭：白天连续5h无专注，自然掉血减半",
-            phaseSkill = "50%血·巨型分裂：48h内完成8次专注", rewardHonor = 220, rewardFreeShards = 150, titleReward = "史莱姆清道夫",
+            phaseSkill = "50%血·巨型分裂：48h内完成8次专注", rewardHonor = 65, rewardFreeShards = 150, titleReward = "史莱姆清道夫",
             theme = BossThemePalette(Color(0xFF22C55E), Color(0xFF16A34A), Color(0xFF059669), Color(0xFF0A1C14)),
         ),
         BossTemplate(
             id = "boss_06", name = "永冻霜巨人", refHp = 432000,
             weakness = "运动健康与复盘 (+100% 破盾)", weaknessType = "DAILY", weaknessBonus = 1.0,
             mechanic = "冰河壁垒：每72h生成5,000 HP寒冰护盾",
-            phaseSkill = "每掉25%血·极寒风暴：进入12h冰冻", rewardHonor = 350, rewardFreeShards = 200, titleReward = "融冰核心",
+            phaseSkill = "每掉25%血·极寒风暴：进入12h冰冻", rewardHonor = 100, rewardFreeShards = 200, titleReward = "融冰核心",
             theme = BossThemePalette(Color(0xFF38BDF8), Color(0xFF2563EB), Color(0xFF0EA5E9), Color(0xFF09182C)),
         ),
         BossTemplate(
             id = "boss_07", name = "猩红夜魔", refHp = 864000,
             weakness = "黄金时段专注 (+40%)", weaknessType = "FOCUS", weaknessBonus = 0.4,
             mechanic = "鲜血汲取：熬夜回血10,000 HP并清连击",
-            phaseSkill = "50%血·血月降临：熬夜红线提前30分钟", rewardHonor = 500, rewardFreeShards = 220, titleReward = "黎明守望者",
+            phaseSkill = "50%血·血月降临：熬夜红线提前30分钟", rewardHonor = 150, rewardFreeShards = 220, titleReward = "黎明守望者",
             theme = BossThemePalette(Color(0xFFF43F5E), Color(0xFFE11D48), Color(0xFFBE123C), Color(0xFF1F0B14)),
         ),
         BossTemplate(
             id = "boss_08", name = "欺诈魔神", refHp = 1752000,
             weakness = "周度长时攻坚 (10,000 HP 真伤)", weaknessType = "WEEKLY", weaknessBonus = 0.6,
             mechanic = "扭曲时空：自然掉血永久减半",
-            phaseSkill = "50%血·迷雾剧场：永久迷雾、扣15 SAN", rewardHonor = 800, rewardFreeShards = 250, titleReward = "千王之王",
+            phaseSkill = "50%血·迷雾剧场：永久迷雾、扣15 SAN", rewardHonor = 240, rewardFreeShards = 250, titleReward = "千王之王",
             theme = BossThemePalette(Color(0xFFC084FC), Color(0xFF9333EA), Color(0xFF7C3AED), Color(0xFF170D26)),
         ),
         BossTemplate(
             id = "boss_09", name = "终焉古龙·克洛诺斯", refHp = 5256000,
             weakness = "每周槽位弱点轮转 (+50%)", weaknessType = "FOCUS", weaknessBonus = 0.5,
             mechanic = "36管血条 + 深渊暗池 + 龙威（禁用直接减时道具）",
-            phaseSkill = "龙息试炼：7天打出30,000自律伤", rewardHonor = 2000, rewardFreeShards = 500, titleReward = "弑神者",
+            phaseSkill = "龙息试炼：7天打出30,000自律伤", rewardHonor = 600, rewardFreeShards = 500, titleReward = "弑神者",
             theme = BossThemePalette(Color(0xFFFBBF24), Color(0xFFD97706), Color(0xFFB45309), Color(0xFF1A1409)),
         ),
     )
@@ -250,11 +257,11 @@ object GameCatalog {
     )
 
     val honorShopItems = listOf(
-        HonorItem("hon_title_1", "称号：钢铁苦行者", "称号", 30, "在个人资料页展示「钢铁苦行者」认证称号"),
-        HonorItem("hon_title_2", "称号：时间掌控者", "称号", 80, "在个人资料页展示「时间掌控者」高阶称号"),
-        HonorItem("hon_title_3", "称号：弑神者", "称号", 200, "击败终焉古龙后的传说称号"),
-        HonorItem("hon_frame_gold", "流金身份卡框", "外观", 120, "为 LOCKBOX ID 卡片解锁流金边框"),
-        HonorItem("hon_frame_cyber", "霓虹故障卡框", "外观", 150, "为 LOCKBOX ID 卡片解锁赛博边框"),
+        HonorItem("hon_title_1", "称号：钢铁苦行者", "称号", 300, "在个人资料页展示「钢铁苦行者」认证称号"),
+        HonorItem("hon_title_2", "称号：时间掌控者", "称号", 600, "在个人资料页展示「时间掌控者」高阶称号"),
+        HonorItem("hon_title_3", "称号：弑神者", "称号", 1500, "击败终焉古龙后的传说称号"),
+        HonorItem("hon_frame_gold", "流金身份卡框", "外观", 800, "为 LOCKBOX ID 卡片解锁流金边框"),
+        HonorItem("hon_frame_cyber", "霓虹故障卡框", "外观", 1000, "为 LOCKBOX ID 卡片解锁赛博边框"),
     )
 
     val presetPersonas = listOf(
@@ -286,6 +293,8 @@ object GameCatalog {
         QteItem("qte_2", "14 × 6 = ?", "84"),
         QteItem("qte_3", "125 - 47 = ?", "78"),
     )
+
+    val kaoyanWords: List<KaoyanWord> get() = KaoyanWordBank.words
 }
 
 fun formatMinutesText(totalMinutes: Long): String {
