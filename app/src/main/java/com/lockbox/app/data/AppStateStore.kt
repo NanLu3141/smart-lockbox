@@ -128,6 +128,7 @@ class AppStateStore(
         )
     )
     var aiRecordTable by mutableStateOf(AiWardenRecordTable())
+    var aiOnlineState by mutableStateOf("UNCONFIGURED")
 
     var toastMessage by mutableStateOf<String?>(null)
 
@@ -669,13 +670,69 @@ class AppStateStore(
                 history = historySnapshot,
                 recordTable = aiRecordTable,
             )
-            aiLogs.add(AiChatLog(isUser = false, text = dec.reply, sourceTag = "${dec.sourceTag} · ${dec.action}", timeText = nowTime()))
+            val cleanTag = if (dec.sourceTag == "LIVE_API") "在线" else "离线"
+            aiLogs.add(AiChatLog(isUser = false, text = dec.reply, sourceTag = cleanTag, timeText = nowTime()))
+            aiOnlineState = if (dec.sourceTag == "LIVE_API") "ONLINE" else "OFFLINE"
+            if (dec.intercepted && !dec.interceptReason.isNullOrBlank()) {
+                aiLogs.add(AiChatLog(isUser = false, text = "系统风控：${dec.interceptReason}", sourceTag = "EVENT", timeText = nowTime()))
+            }
             applyAiDecision(dec, bribeCoins ?: 0)
         }
     }
 
+    fun checkAiOnlineStatus() {
+        if (apiBaseUrl.isBlank() || apiKey.isBlank() || apiModel.isBlank()) {
+            aiOnlineState = "UNCONFIGURED"
+            return
+        }
+        aiOnlineState = "CHECKING"
+        scope.launch {
+            val (ok, _) = aiClient.testConnection(apiBaseUrl, apiModel, apiKey)
+            aiOnlineState = if (ok) "ONLINE" else "OFFLINE"
+        }
+    }
+
+    fun clearAiChatLogs() {
+        aiLogs.clear()
+        aiLogs.add(
+            AiChatLog(
+                isUser = false,
+                text = "对话记录已清理，上下文记忆已重置（本局监管档案表保留）。",
+                sourceTag = "SYSTEM",
+                timeText = nowTime(),
+            )
+        )
+        showToast("AI 对话记录已清理")
+    }
+
+    fun clearAppCache() {
+        var freedBytes = 0L
+        fun deleteDirContents(dir: File?) {
+            if (dir == null || !dir.exists()) return
+            dir.listFiles()?.forEach { child ->
+                if (child.isDirectory) {
+                    deleteDirContents(child)
+                    child.delete()
+                } else {
+                    freedBytes += child.length()
+                    child.delete()
+                }
+            }
+        }
+        try {
+            deleteDirContents(context.cacheDir)
+        } catch (_: Exception) {
+        }
+        auditLogs.clear()
+        fateHistory.clear()
+        rouletteHistory.clear()
+        val freedKb = (freedBytes / 1024L).coerceAtLeast(0L)
+        showToast("已清除缓存与历史日志（释放 ${freedKb} KB）")
+    }
+
     private fun applyAiDecision(dec: AiDecision, bribeCoins: Int) {
         val s = session ?: return
+        val wardenName = activePersona().name
         when (dec.action) {
             "add_time" -> {
                 val hp = ((dec.minutes / 60.0) * 200).toInt().coerceAtLeast(1)
@@ -689,6 +746,7 @@ class AppStateStore(
                     addTimeCount = aiRecordTable.addTimeCount + 1,
                     addTimeTotalMinutes = aiRecordTable.addTimeTotalMinutes + dec.minutes,
                 )
+                aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 为你加时了 ${dec.minutes} 分钟（Boss +$hp HP）", sourceTag = "EVENT", timeText = nowTime()))
                 addAudit("AI 监管加时 ${dec.minutes} 分钟 (+$hp HP)")
                 showToast("AI 监管已加时 ${dec.minutes} 分钟")
             }
@@ -699,6 +757,7 @@ class AppStateStore(
                     reduceTimeCount = aiRecordTable.reduceTimeCount + 1,
                     reduceTimeTotalMinutes = aiRecordTable.reduceTimeTotalMinutes + dec.minutes,
                 )
+                aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 为你减时了 ${dec.minutes} 分钟（Boss -$hp HP）", sourceTag = "EVENT", timeText = nowTime()))
                 if (session?.bossHpCurrent == 0) handleBossDefeated()
             }
             "freeze_lock" -> {
@@ -708,24 +767,39 @@ class AppStateStore(
                     freezeCount = aiRecordTable.freezeCount + 1,
                     freezeTotalMinutes = aiRecordTable.freezeTotalMinutes + dec.minutes,
                 )
+                aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 冻结了时间锁 ${dec.minutes} 分钟", sourceTag = "EVENT", timeText = nowTime()))
                 addAudit("AI 监管冻结 ${dec.minutes} 分钟")
                 showToast("AI 监管已冻结 ${dec.minutes} 分钟")
             }
-            "unfreeze_lock" -> session = s.copy(frozenUntilMs = 0L)
-            "unlock_now" -> executeUnlock("AI_WARDEN_UNLOCK")
-            "approve_temp_unlock" -> executeUnlock("TEMP_BREAK")
+            "unfreeze_lock" -> {
+                session = s.copy(frozenUntilMs = 0L)
+                aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 解除了时间锁冻结", sourceTag = "EVENT", timeText = nowTime()))
+            }
+            "unlock_now" -> {
+                aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 批准了立即开锁", sourceTag = "EVENT", timeText = nowTime()))
+                executeUnlock("AI_WARDEN_UNLOCK")
+            }
+            "approve_temp_unlock" -> {
+                aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 批准了临时放风", sourceTag = "EVENT", timeText = nowTime()))
+                executeUnlock("TEMP_BREAK")
+            }
             "reject_request" -> {
                 aiRecordTable = aiRecordTable.copy(rejectCount = aiRecordTable.rejectCount + 1)
+                aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 驳回了你的申请", sourceTag = "EVENT", timeText = nowTime()))
             }
             "respond_bribe" -> {
                 if (dec.bribeDecision == "ACCEPT") {
                     coins = (coins - bribeCoins).coerceAtLeast(0)
                     dailyBribeCount++
+                    aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 接受了贿赂（-$bribeCoins 金币）", sourceTag = "EVENT", timeText = nowTime()))
                     if (dec.bribeExecution == "TEMP_UNLOCK_15M") executeUnlock("TEMP_BREAK")
                 } else if (dec.bribeDecision == "REJECT") {
                     val lost = bribeCoins - (bribeCoins / 2)
                     coins = (coins - lost).coerceAtLeast(0)
                     dailyBribeCount++
+                    aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 拒绝了贿赂并没收了 $lost 金币", sourceTag = "EVENT", timeText = nowTime()))
+                } else if (dec.bribeDecision == "COUNTER_OFFER") {
+                    aiLogs.add(AiChatLog(isUser = false, text = "$wardenName 要求提高贿赂至 ${dec.bribeCounterCoins} 金币", sourceTag = "EVENT", timeText = nowTime()))
                 }
             }
         }

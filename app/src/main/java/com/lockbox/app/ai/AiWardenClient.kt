@@ -219,7 +219,12 @@ class AiWardenClient {
             put("messages", JSONArray().apply {
                 put(JSONObject().put("role", "system").put("content", "$coreProtocol\n\n$layer1\n$layer2"))
                 history
-                    .filter { it.sourceTag != "SYSTEM" && !it.sourceTag.startsWith("OFFLINE_BLOCKED") }
+                    .filter {
+                        it.sourceTag != "SYSTEM" &&
+                            it.sourceTag != "EVENT" &&
+                            it.sourceTag != "离线" &&
+                            !it.sourceTag.startsWith("OFFLINE_BLOCKED")
+                    }
                     .takeLast(30)
                     .forEach { log ->
                         put(

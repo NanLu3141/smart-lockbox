@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -125,20 +127,47 @@ fun AiChatScreen(store: AppStateStore, onOpenSettings: () -> Unit, onBack: () ->
     var input by remember { mutableStateOf("") }
     var showTable by remember { mutableStateOf(true) }
     val p = store.activePersona()
-    val online = store.apiBaseUrl.isNotBlank() && store.apiKey.isNotBlank() && store.apiModel.isNotBlank()
     val rec = store.aiRecordTable
-    val memCount = store.aiLogs.count { it.sourceTag != "SYSTEM" && !it.sourceTag.startsWith("OFFLINE_BLOCKED") }.coerceAtMost(30)
+    val memCount = store.aiLogs.count {
+        it.sourceTag != "SYSTEM" &&
+            it.sourceTag != "EVENT" &&
+            it.sourceTag != "离线" &&
+            !it.sourceTag.startsWith("OFFLINE_BLOCKED")
+    }.coerceAtMost(30)
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(store.apiBaseUrl, store.apiModel, store.apiKey) {
+        store.checkAiOnlineStatus()
+    }
+
+    LaunchedEffect(store.aiLogs.size) {
+        if (store.aiLogs.isNotEmpty()) {
+            listState.animateScrollToItem(store.aiLogs.lastIndex)
+        }
+    }
+
+    val (statusLabel, statusColor) = when (store.aiOnlineState) {
+        "CHECKING" -> "checking · 正在检测连接..." to Color(0xFFFBBF24)
+        "ONLINE" -> "online · 实时连通 · 记忆 ${memCount}/30 条" to Color(0xFF2DD4BF)
+        "OFFLINE" -> "offline · 连接失败（点此重测）" to Color(0xFFF87171)
+        else -> "offline · 未配置 API（点此刷新）" to Color(0xFFF87171)
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0E1621)).padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onBack) { Text("‹ 返回") }
-                Column {
+                Column(modifier = Modifier.clickable { store.checkAiOnlineStatus() }) {
                     Text(p.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    Text(if (online) "online · 记忆 ${memCount}/30 条" else "offline · 离线申请无效", fontSize = 10.sp, color = if (online) Color(0xFF2DD4BF) else Color(0xFFF87171))
+                    Text(statusLabel, fontSize = 10.sp, color = statusColor)
                 }
             }
-            OutlinedButton(onClick = onOpenSettings) { Text("API设置", fontSize = 11.sp) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { store.clearAiChatLogs() }) {
+                    Text("清空", fontSize = 11.sp, color = Color(0xFFFCA5A5))
+                }
+                OutlinedButton(onClick = onOpenSettings) { Text("API设置", fontSize = 11.sp) }
+            }
         }
 
         Surface(
@@ -175,19 +204,38 @@ fun AiChatScreen(store: AppStateStore, onOpenSettings: () -> Unit, onBack: () ->
             }
         }
 
-        LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp)) {
+        LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp)) {
             items(store.aiLogs) { msg ->
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    contentAlignment = if (msg.isUser) Alignment.CenterEnd else Alignment.CenterStart,
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (msg.isUser) Color(0xFF2B5278) else Color(0xFF182533),
+                if (msg.sourceTag == "EVENT" || msg.sourceTag == "SYSTEM") {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Text(msg.text, fontSize = 13.sp, color = Color.White)
-                            Text("${msg.sourceTag} · ${msg.timeText}", fontSize = 10.sp, color = Color.White.copy(alpha = 0.55f))
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0x881E293B),
+                        ) {
+                            Text(
+                                text = "${msg.text} · ${msg.timeText}",
+                                fontSize = 11.sp,
+                                color = Color(0xFFCBD5E1),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        contentAlignment = if (msg.isUser) Alignment.CenterEnd else Alignment.CenterStart,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (msg.isUser) Color(0xFF2B5278) else Color(0xFF182533),
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(msg.text, fontSize = 13.sp, color = Color.White)
+                                Text("${msg.sourceTag} · ${msg.timeText}", fontSize = 10.sp, color = Color.White.copy(alpha = 0.55f))
+                            }
                         }
                     }
                 }
@@ -481,5 +529,19 @@ fun GeneralSettingsScreen(store: AppStateStore, onBack: () -> Unit) {
                 newQ = ""; newA = ""
             }
         }) { Text("+ 添加 QTE 题目") }
+
+        Spacer(Modifier.height(16.dp))
+        Text("存储与缓存管理", fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = { store.clearAppCache() },
+                modifier = Modifier.weight(1f),
+            ) { Text("清除应用缓存", fontSize = 12.sp) }
+            OutlinedButton(
+                onClick = { store.clearAiChatLogs() },
+                modifier = Modifier.weight(1f),
+            ) { Text("清理 AI 对话 (${store.aiLogs.size})", fontSize = 12.sp) }
+        }
     }
 }
