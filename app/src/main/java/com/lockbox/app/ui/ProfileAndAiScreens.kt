@@ -122,7 +122,7 @@ fun ProfileTabScreen(store: AppStateStore, ble: RealBleLockController, onOpenSub
         val editionText = if (BuildConfig.ENABLE_KAOYAN_VOCAB) tr("考研版", "考研版", "Kaoyan") else tr("通用版", "通用版", "Standard")
         ProfileMenuRow(
             title = if (checkingUpdate) tr("正在检查更新...", "正在檢查更新...", "Checking for updates...") else tr("检查应用更新", "檢查應用更新", "Check for Updates"),
-            sub = "${tr("当前版本", "目前版本", "Version")} v${BuildConfig.VERSION_NAME} ($editionText) · NanLu3141/smart-lockbox",
+            sub = "${tr("当前版本", "目前版本", "Version")} v${BuildConfig.VERSION_NAME} ($editionText)",
         ) {
             if (!checkingUpdate) {
                 checkingUpdate = true
@@ -771,7 +771,7 @@ fun GeneralSettingsScreen(store: AppStateStore, onBack: () -> Unit) {
         val editionLabel = if (BuildConfig.ENABLE_KAOYAN_VOCAB) "考研版" else "通用版"
         Text("应用版本与更新检测", fontWeight = FontWeight.Bold)
         Text(
-            "当前版本：v${BuildConfig.VERSION_NAME} ($editionLabel) · NanLu3141/smart-lockbox",
+            "当前版本：v${BuildConfig.VERSION_NAME} ($editionLabel)",
             fontSize = 11.sp,
             color = Color(0xFF94A3B8),
         )
